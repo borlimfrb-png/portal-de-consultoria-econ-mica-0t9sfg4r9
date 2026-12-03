@@ -24,6 +24,9 @@ import {
   temIcmsIpi,
   linhaImpostoLiquido,
   pctPisCofinsPresumidoPadrao,
+  basePisCofinsPresumidoDe,
+  basePisCofinsPresumidoEditadaDe,
+  linhaBasePisCofinsPresumido,
 } from './creditosDebitosCalc'
 import type { BlocoComum, PctPisCofinsRegime, ResultadoImpostoLiquido } from './creditosDebitosCalc'
 
@@ -124,6 +127,13 @@ export interface ResultadoPresumido {
   pisDetalhe: ResultadoImpostoLiquido
   cofinsDetalhe: ResultadoImpostoLiquido
 
+  /** Base de cálculo do PIS/Cofins (faturamento − ICMS − IPI das vendas, ou manual). */
+  basePisCofins: number
+  /** true quando a base veio do padrão automático (não digitada pelo usuário). */
+  basePisCofinsAutomatica: boolean
+  /** Valor exibido no campo da base (manual ou automático), string pt-BR. */
+  basePisCofinsDisplay: string
+
   // ICMS/IPI apurados com os % informados (são devidos mesmo no cumulativo)
   icms: ResultadoImpostoLiquido | null
   ipi: ResultadoImpostoLiquido | null
@@ -197,13 +207,6 @@ export function calcularPresumido(e: EntradaPresumido): ResultadoPresumido {
   // 0,65%/3%, sem crédito; o usuário pode ajustar para o caso real).
   const pctP = e.pctPisCofinsPresumido ?? pctPisCofinsPresumidoPadrao
   const compras = e.blocoComum ? comprasDe(e.blocoComum) : 0
-  const pisL = calcularImpostoLiquido(receitaTotal, compras, pctP.pctPisVendas, pctP.pctPisCompras)
-  const cofinsL = calcularImpostoLiquido(
-    receitaTotal,
-    compras,
-    pctP.pctCofinsVendas,
-    pctP.pctCofinsCompras,
-  )
   const icms = e.blocoComum
     ? calcularImpostoLiquido(
         receitaTotal,
@@ -220,6 +223,26 @@ export function calcularPresumido(e: EntradaPresumido): ResultadoPresumido {
         e.blocoComum.pctIpiCompras,
       )
     : null
+
+  // Base de cálculo do PIS/Cofins: padrão automático = FATURAMENTO (receita de
+  // comércio + serviços do mês) − ICMS das vendas − IPI das vendas; se o
+  // usuário digitou um valor no campo do bloco Débitos, ele prevalece. Sem o
+  // bloco, a base continua sendo a receita bruta (comportamento anterior).
+  const basePisCofinsAutomatica = e.blocoComum
+    ? !basePisCofinsPresumidoEditadaDe(e.blocoComum)
+    : true
+  const basePisCofinsDisplay = e.blocoComum
+    ? basePisCofinsPresumidoDe(e.blocoComum, receitaTotal, icms!.debito, ipi!.debito)
+    : receitaTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const basePisCofins = parseCurrency(basePisCofinsDisplay)
+
+  const pisL = calcularImpostoLiquido(basePisCofins, compras, pctP.pctPisVendas, pctP.pctPisCompras)
+  const cofinsL = calcularImpostoLiquido(
+    basePisCofins,
+    compras,
+    pctP.pctCofinsVendas,
+    pctP.pctCofinsCompras,
+  )
 
   // PIS/Cofins da base: débito (receita × % vendas) − crédito (compras × % compras).
   const pis = pisL.liquido
@@ -262,6 +285,9 @@ export function calcularPresumido(e: EntradaPresumido): ResultadoPresumido {
     comprasMateriaPrima,
     pisDetalhe: pisL,
     cofinsDetalhe: cofinsL,
+    basePisCofins,
+    basePisCofinsAutomatica,
+    basePisCofinsDisplay,
     icms,
     ipi,
     custoMateriaPrima,
@@ -378,8 +404,34 @@ export function calcularMemoriaPresumido(r: ResultadoPresumido): LinhaMemoria[] 
     rotulo: `4. CSLL = (receita comércio × 12% + receita serviços × 32%) × 9%`,
     valor: formatarBRL(r.csll),
   })
-  linhas.push(linhaImpostoLiquido('5.', 'PIS = débito − crédito das compras', r.pisDetalhe))
-  linhas.push(linhaImpostoLiquido('6.', 'Cofins = débito − crédito das compras', r.cofinsDetalhe))
+  // Base de cálculo do PIS/Cofins (padrão: faturamento − ICMS − IPI das vendas).
+  linhas.push(
+    linhaBasePisCofinsPresumido(
+      r.basePisCofins,
+      r.basePisCofinsAutomatica,
+      r.receitaTotal,
+      r.icms?.debito ?? 0,
+      r.ipi?.debito ?? 0,
+    ),
+  )
+  linhas.push(
+    linhaImpostoLiquido(
+      '5.',
+      'PIS = débito − crédito das compras',
+      r.pisDetalhe,
+      false,
+      'base PIS/Cofins',
+    ),
+  )
+  linhas.push(
+    linhaImpostoLiquido(
+      '6.',
+      'Cofins = débito − crédito das compras',
+      r.cofinsDetalhe,
+      false,
+      'base PIS/Cofins',
+    ),
+  )
   if (r.icms && temIcmsIpi(r.icms, r.ipi ?? r.icms)) {
     linhas.push(linhaImpostoLiquido('7.', 'ICMS = débito − crédito das compras', r.icms))
     if (r.ipi) {
