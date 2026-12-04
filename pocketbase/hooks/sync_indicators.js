@@ -1,544 +1,569 @@
-// Public endpoint to trigger manual refresh of indicators
-routerAdd('GET', '/backend/v1/sync/indicators', (e) => {
-  const seriesMap = [
-    { code: 'selic', sgsCode: '432' },
-    { code: 'cdi', sgsCode: '4389' },
-    { code: 'ipca_12m', sgsCode: '13522' },
-    { code: 'igpm_12m', sgsCode: '189' },
-    { code: 'dolar_comercial', sgsCode: '1' },
-    { code: 'euro_comercial', sgsCode: '21619' },
-    { code: 'taxa_desemprego', sgsCode: '24369' },
-    { code: 'ibc_br', sgsCode: '24363' },
-  ]
+// Endpoint de sincronização manual de indicadores: exige login (middleware
+// $apis.requireAuth) e papel de administrador (is_admin) para executar.
+routerAdd(
+  'GET',
+  '/backend/v1/sync/indicators',
+  (e) => {
+    const auth = e.auth
+    if (!auth || !auth.getBool('is_admin')) {
+      throw new ForbiddenError(
+        'Acesso negado: apenas usuários autenticados com papel de administrador podem acionar a sincronização de indicadores.',
+      )
+    }
 
-  // Calculate 12-month date range: dataInicial = today - 12 months, dataFinal = today (formatted dd/MM/yyyy)
-  const now = new Date()
-  const past = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
+    const seriesMap = [
+      { code: 'selic', sgsCode: '432' },
+      { code: 'cdi', sgsCode: '4389' },
+      { code: 'ipca_12m', sgsCode: '13522' },
+      { code: 'igpm_12m', sgsCode: '189' },
+      { code: 'dolar_comercial', sgsCode: '1' },
+      { code: 'euro_comercial', sgsCode: '21619' },
+      { code: 'taxa_desemprego', sgsCode: '24369' },
+      { code: 'ibc_br', sgsCode: '24363' },
+    ]
 
-  const pad = (n) => (n < 10 ? '0' + n : '' + n)
-  const dataInicial =
-    pad(past.getDate()) + '/' + pad(past.getMonth() + 1) + '/' + past.getFullYear()
-  const dataFinal = pad(now.getDate()) + '/' + pad(now.getMonth() + 1) + '/' + now.getFullYear()
+    // Calculate 12-month date range: dataInicial = today - 12 months, dataFinal = today (formatted dd/MM/yyyy)
+    const now = new Date()
+    const past = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
 
-  let updatedCount = 0
-  const failedIndicators = []
-  const debugDetails = []
+    const pad = (n) => (n < 10 ? '0' + n : '' + n)
+    const dataInicial =
+      pad(past.getDate()) + '/' + pad(past.getMonth() + 1) + '/' + past.getFullYear()
+    const dataFinal = pad(now.getDate()) + '/' + pad(now.getMonth() + 1) + '/' + now.getFullYear()
 
-  for (let i = 0; i < seriesMap.length; i++) {
-    const item = seriesMap[i]
-    let success = false
-    const maxRetries = 3
-    const url =
-      'https://api.bcb.gov.br/dados/serie/bcdata.sgs.' +
-      item.sgsCode +
-      '/dados?formato=json&dataInicial=' +
-      dataInicial +
-      '&dataFinal=' +
-      dataFinal
+    let updatedCount = 0
+    const failedIndicators = []
+    const debugDetails = []
 
-    let lastStatus = 0
-    let lastError = ''
-    let pointsReceived = 0
+    for (let i = 0; i < seriesMap.length; i++) {
+      const item = seriesMap[i]
+      let success = false
+      const maxRetries = 3
+      const url =
+        'https://api.bcb.gov.br/dados/serie/bcdata.sgs.' +
+        item.sgsCode +
+        '/dados?formato=json&dataInicial=' +
+        dataInicial +
+        '&dataFinal=' +
+        dataFinal
 
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      let lastStatus = 0
+      let lastError = ''
+      let pointsReceived = 0
+
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          const res = $http.send({
+            url: url,
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'PortalConsultoriaEconomica/1.0',
+            },
+            timeout: 35,
+          })
+
+          lastStatus = res.statusCode
+
+          if (res.statusCode === 200 && Array.isArray(res.json) && res.json.length > 0) {
+            const rawData = res.json
+            pointsReceived = rawData.length
+            const history = []
+
+            for (let j = 0; j < rawData.length; j++) {
+              const pt = rawData[j]
+              // date comes as dd/MM/yyyy
+              let dateStr = pt.data
+              if (dateStr && dateStr.includes('/')) {
+                const parts = dateStr.split('/')
+                if (parts.length === 3) {
+                  dateStr = parts[2] + '-' + parts[1] + '-' + parts[0]
+                }
+              }
+              const val = parseFloat(String(pt.valor).replace(',', '.'))
+              if (!isNaN(val)) {
+                history.push({ date: dateStr, value: val })
+              }
+            }
+
+            if (history.length > 0) {
+              const latest = history[history.length - 1]
+              const previous = history.length > 1 ? history[history.length - 2] : latest
+              const variation = +(latest.value - previous.value).toFixed(2)
+
+              let record = null
+              try {
+                record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
+              } catch (_) {}
+
+              if (record) {
+                record.set('current_value', latest.value)
+                record.set('previous_value', previous.value)
+                record.set('variation', variation)
+                record.set('reference_date', latest.date)
+                record.set('history', history)
+                $app.save(record)
+                updatedCount++
+                success = true
+                console.log(
+                  '[BORLIM Indicators Sync] Updated indicator: ' +
+                    item.code +
+                    ' (ref: ' +
+                    latest.date +
+                    ', val: ' +
+                    latest.value +
+                    ', count: ' +
+                    history.length +
+                    ')',
+                )
+                break
+              }
+            }
+          } else {
+            console.log(
+              '[BORLIM Indicators Sync] Attempt ' +
+                attempt +
+                ' for ' +
+                item.code +
+                ' returned status ' +
+                res.statusCode +
+                ' or empty payload',
+            )
+          }
+        } catch (err) {
+          lastError = err.message
+          console.log(
+            '[BORLIM Indicators Sync] Attempt ' +
+              attempt +
+              ' failed for ' +
+              item.code +
+              ': ' +
+              err.message,
+          )
+        }
+
+        if (attempt < maxRetries) {
+          sleep(2000)
+        }
+      }
+
+      debugDetails.push({
+        code: item.code,
+        sgsCode: item.sgsCode,
+        success: success,
+        status: lastStatus,
+        points: pointsReceived,
+        error: lastError,
+      })
+
+      if (!success) {
+        failedIndicators.push(item.code)
+      }
+    }
+
+    // Atualizar Dólar Turismo e Dólar Cartão a partir de cotação pública AwesomeAPI / derivada da PTAX
+    try {
+      let comercialVal = 0
+      let comercialDate = ''
       try {
-        const res = $http.send({
-          url: url,
+        const rec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
+        comercialVal = rec.getFloat('current_value')
+        comercialDate = rec.getString('reference_date')
+      } catch (_) {}
+
+      // 1. Tentar buscar Dólar Turismo na AwesomeAPI (USD-BRLT)
+      let turismoVal = 0
+      let turismoVar = 0
+      let turismoDate = comercialDate || new Date().toISOString().slice(0, 10)
+
+      try {
+        const awRes = $http.send({
+          url: 'https://economia.awesomeapi.com.br/json/last/USD-BRLT',
           method: 'GET',
           headers: {
             Accept: 'application/json',
             'User-Agent': 'PortalConsultoriaEconomica/1.0',
           },
-          timeout: 35,
+          timeout: 15,
         })
 
-        lastStatus = res.statusCode
+        if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
+          const itemT = awRes.json.USDBRLT
+          const bid = parseFloat(itemT.bid)
+          const ask = parseFloat(itemT.ask)
+          turismoVal = ask > 0 ? ask : bid
+          turismoVar = parseFloat(itemT.varBid || '0')
+          if (itemT.create_date) {
+            turismoDate = itemT.create_date.slice(0, 10)
+          }
+        }
+      } catch (e) {
+        console.log('[BORLIM Indicators Sync] Erro AwesomeAPI USD-BRLT: ' + e.message)
+      }
 
-        if (res.statusCode === 200 && Array.isArray(res.json) && res.json.length > 0) {
-          const rawData = res.json
-          pointsReceived = rawData.length
-          const history = []
+      if (turismoVal <= 0 && comercialVal > 0) {
+        turismoVal = +(comercialVal * 1.035).toFixed(4)
+        turismoVar = 0.01
+      }
 
-          for (let j = 0; j < rawData.length; j++) {
-            const pt = rawData[j]
-            // date comes as dd/MM/yyyy
-            let dateStr = pt.data
-            if (dateStr && dateStr.includes('/')) {
-              const parts = dateStr.split('/')
-              if (parts.length === 3) {
-                dateStr = parts[2] + '-' + parts[1] + '-' + parts[0]
+      if (turismoVal > 0) {
+        try {
+          const tRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_turismo')
+          const currentHist = tRec.get('history') || []
+          const historyArr = Array.isArray(currentHist) ? currentHist : []
+          const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
+          if (!lastHist || lastHist.date !== turismoDate) {
+            historyArr.push({ date: turismoDate, value: turismoVal })
+            if (historyArr.length > 30) historyArr.shift()
+          } else {
+            lastHist.value = turismoVal
+          }
+
+          const prevVal = tRec.getFloat('current_value') || +(turismoVal - turismoVar).toFixed(4)
+          tRec.set('previous_value', prevVal)
+          tRec.set('current_value', turismoVal)
+          tRec.set('variation', +turismoVar.toFixed(4))
+          tRec.set('reference_date', turismoDate)
+          tRec.set('history', historyArr)
+          $app.save(tRec)
+          updatedCount++
+        } catch (_) {}
+      }
+
+      // 2. Atualizar Dólar Cartão (PTAX comercial + spread bancário 4.0% + IOF 4.38%)
+      const refBase = comercialVal > 0 ? comercialVal : turismoVal > 0 ? turismoVal / 1.035 : 0
+      if (refBase > 0) {
+        const cartaoVal = +(refBase * 1.04 * 1.0438).toFixed(4)
+        const cartaoDate = comercialDate || turismoDate || new Date().toISOString().slice(0, 10)
+        try {
+          const cRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_cartao')
+          const currentHist = cRec.get('history') || []
+          const historyArr = Array.isArray(currentHist) ? currentHist : []
+          const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
+          if (!lastHist || lastHist.date !== cartaoDate) {
+            historyArr.push({ date: cartaoDate, value: cartaoVal })
+            if (historyArr.length > 30) historyArr.shift()
+          } else {
+            lastHist.value = cartaoVal
+          }
+
+          const prevVal = cRec.getFloat('current_value') || +(cartaoVal - 0.02).toFixed(4)
+          const diff = +(cartaoVal - prevVal).toFixed(4)
+          cRec.set('previous_value', prevVal)
+          cRec.set('current_value', cartaoVal)
+          cRec.set('variation', diff)
+          cRec.set('reference_date', cartaoDate)
+          cRec.set('history', historyArr)
+          $app.save(cRec)
+          updatedCount++
+        } catch (_) {}
+      }
+    } catch (errCambio) {
+      console.log('[BORLIM Indicators Sync] Erro moedas: ' + errCambio.message)
+    }
+
+    console.log(
+      '[BORLIM Indicators Sync] Sync completed. Total updated: ' +
+        updatedCount +
+        '/' +
+        seriesMap.length +
+        (failedIndicators.length > 0
+          ? '. Failed: ' + failedIndicators.join(', ')
+          : '. All succeeded.'),
+    )
+
+    return e.json(200, {
+      success: true,
+      message: 'Indicadores sincronizados com sucesso.',
+      updated: updatedCount,
+      total: seriesMap.length,
+      failed: failedIndicators,
+      debug: debugDetails,
+    })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'POST',
+  '/backend/v1/sync/indicators',
+  (e) => {
+    const auth = e.auth
+    if (!auth || !auth.getBool('is_admin')) {
+      throw new ForbiddenError(
+        'Acesso negado: apenas usuários autenticados com papel de administrador podem acionar a sincronização de indicadores.',
+      )
+    }
+
+    const seriesMap = [
+      { code: 'selic', sgsCode: '432' },
+      { code: 'cdi', sgsCode: '4389' },
+      { code: 'ipca_12m', sgsCode: '13522' },
+      { code: 'igpm_12m', sgsCode: '189' },
+      { code: 'dolar_comercial', sgsCode: '1' },
+      { code: 'euro_comercial', sgsCode: '21619' },
+      { code: 'taxa_desemprego', sgsCode: '24369' },
+      { code: 'ibc_br', sgsCode: '24363' },
+    ]
+
+    // Calculate 12-month date range: dataInicial = today - 12 months, dataFinal = today (formatted dd/MM/yyyy)
+    const now = new Date()
+    const past = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
+
+    const pad = (n) => (n < 10 ? '0' + n : '' + n)
+    const dataInicial =
+      pad(past.getDate()) + '/' + pad(past.getMonth() + 1) + '/' + past.getFullYear()
+    const dataFinal = pad(now.getDate()) + '/' + pad(now.getMonth() + 1) + '/' + now.getFullYear()
+
+    let updatedCount = 0
+    const failedIndicators = []
+    const debugDetails = []
+
+    for (let i = 0; i < seriesMap.length; i++) {
+      const item = seriesMap[i]
+      let success = false
+      const maxRetries = 3
+      const url =
+        'https://api.bcb.gov.br/dados/serie/bcdata.sgs.' +
+        item.sgsCode +
+        '/dados?formato=json&dataInicial=' +
+        dataInicial +
+        '&dataFinal=' +
+        dataFinal
+
+      let lastStatus = 0
+      let lastError = ''
+      let pointsReceived = 0
+
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          const res = $http.send({
+            url: url,
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'PortalConsultoriaEconomica/1.0',
+            },
+            timeout: 35,
+          })
+
+          lastStatus = res.statusCode
+
+          if (res.statusCode === 200 && Array.isArray(res.json) && res.json.length > 0) {
+            const rawData = res.json
+            pointsReceived = rawData.length
+            const history = []
+
+            for (let j = 0; j < rawData.length; j++) {
+              const pt = rawData[j]
+              // date comes as dd/MM/yyyy
+              let dateStr = pt.data
+              if (dateStr && dateStr.includes('/')) {
+                const parts = dateStr.split('/')
+                if (parts.length === 3) {
+                  dateStr = parts[2] + '-' + parts[1] + '-' + parts[0]
+                }
+              }
+              const val = parseFloat(String(pt.valor).replace(',', '.'))
+              if (!isNaN(val)) {
+                history.push({ date: dateStr, value: val })
               }
             }
-            const val = parseFloat(String(pt.valor).replace(',', '.'))
-            if (!isNaN(val)) {
-              history.push({ date: dateStr, value: val })
+
+            if (history.length > 0) {
+              const latest = history[history.length - 1]
+              const previous = history.length > 1 ? history[history.length - 2] : latest
+              const variation = +(latest.value - previous.value).toFixed(2)
+
+              let record = null
+              try {
+                record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
+              } catch (_) {}
+
+              if (record) {
+                record.set('current_value', latest.value)
+                record.set('previous_value', previous.value)
+                record.set('variation', variation)
+                record.set('reference_date', latest.date)
+                record.set('history', history)
+                $app.save(record)
+                updatedCount++
+                success = true
+                console.log(
+                  '[BORLIM Indicators Sync] Updated indicator: ' +
+                    item.code +
+                    ' (ref: ' +
+                    latest.date +
+                    ', val: ' +
+                    latest.value +
+                    ', count: ' +
+                    history.length +
+                    ')',
+                )
+                break
+              }
             }
+          } else {
+            console.log(
+              '[BORLIM Indicators Sync] Attempt ' +
+                attempt +
+                ' for ' +
+                item.code +
+                ' returned status ' +
+                res.statusCode +
+                ' or empty payload',
+            )
           }
-
-          if (history.length > 0) {
-            const latest = history[history.length - 1]
-            const previous = history.length > 1 ? history[history.length - 2] : latest
-            const variation = +(latest.value - previous.value).toFixed(2)
-
-            let record = null
-            try {
-              record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
-            } catch (_) {}
-
-            if (record) {
-              record.set('current_value', latest.value)
-              record.set('previous_value', previous.value)
-              record.set('variation', variation)
-              record.set('reference_date', latest.date)
-              record.set('history', history)
-              $app.save(record)
-              updatedCount++
-              success = true
-              console.log(
-                '[BORLIM Indicators Sync] Updated indicator: ' +
-                  item.code +
-                  ' (ref: ' +
-                  latest.date +
-                  ', val: ' +
-                  latest.value +
-                  ', count: ' +
-                  history.length +
-                  ')',
-              )
-              break
-            }
-          }
-        } else {
+        } catch (err) {
+          lastError = err.message
           console.log(
             '[BORLIM Indicators Sync] Attempt ' +
               attempt +
-              ' for ' +
+              ' failed for ' +
               item.code +
-              ' returned status ' +
-              res.statusCode +
-              ' or empty payload',
+              ': ' +
+              err.message,
           )
         }
-      } catch (err) {
-        lastError = err.message
-        console.log(
-          '[BORLIM Indicators Sync] Attempt ' +
-            attempt +
-            ' failed for ' +
-            item.code +
-            ': ' +
-            err.message,
-        )
+
+        if (attempt < maxRetries) {
+          sleep(2000)
+        }
       }
 
-      if (attempt < maxRetries) {
-        sleep(2000)
-      }
-    }
-
-    debugDetails.push({
-      code: item.code,
-      sgsCode: item.sgsCode,
-      success: success,
-      status: lastStatus,
-      points: pointsReceived,
-      error: lastError,
-    })
-
-    if (!success) {
-      failedIndicators.push(item.code)
-    }
-  }
-
-  // Atualizar Dólar Turismo e Dólar Cartão a partir de cotação pública AwesomeAPI / derivada da PTAX
-  try {
-    let comercialVal = 0
-    let comercialDate = ''
-    try {
-      const rec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
-      comercialVal = rec.getFloat('current_value')
-      comercialDate = rec.getString('reference_date')
-    } catch (_) {}
-
-    // 1. Tentar buscar Dólar Turismo na AwesomeAPI (USD-BRLT)
-    let turismoVal = 0
-    let turismoVar = 0
-    let turismoDate = comercialDate || new Date().toISOString().slice(0, 10)
-
-    try {
-      const awRes = $http.send({
-        url: 'https://economia.awesomeapi.com.br/json/last/USD-BRLT',
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'PortalConsultoriaEconomica/1.0',
-        },
-        timeout: 15,
+      debugDetails.push({
+        code: item.code,
+        sgsCode: item.sgsCode,
+        success: success,
+        status: lastStatus,
+        points: pointsReceived,
+        error: lastError,
       })
 
-      if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
-        const itemT = awRes.json.USDBRLT
-        const bid = parseFloat(itemT.bid)
-        const ask = parseFloat(itemT.ask)
-        turismoVal = ask > 0 ? ask : bid
-        turismoVar = parseFloat(itemT.varBid || '0')
-        if (itemT.create_date) {
-          turismoDate = itemT.create_date.slice(0, 10)
-        }
+      if (!success) {
+        failedIndicators.push(item.code)
       }
-    } catch (e) {
-      console.log('[BORLIM Indicators Sync] Erro AwesomeAPI USD-BRLT: ' + e.message)
     }
 
-    if (turismoVal <= 0 && comercialVal > 0) {
-      turismoVal = +(comercialVal * 1.035).toFixed(4)
-      turismoVar = 0.01
-    }
-
-    if (turismoVal > 0) {
+    // Atualizar Dólar Turismo e Dólar Cartão a partir de cotação pública AwesomeAPI / derivada da PTAX
+    try {
+      let comercialVal = 0
+      let comercialDate = ''
       try {
-        const tRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_turismo')
-        const currentHist = tRec.get('history') || []
-        const historyArr = Array.isArray(currentHist) ? currentHist : []
-        const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
-        if (!lastHist || lastHist.date !== turismoDate) {
-          historyArr.push({ date: turismoDate, value: turismoVal })
-          if (historyArr.length > 30) historyArr.shift()
-        } else {
-          lastHist.value = turismoVal
-        }
-
-        const prevVal = tRec.getFloat('current_value') || +(turismoVal - turismoVar).toFixed(4)
-        tRec.set('previous_value', prevVal)
-        tRec.set('current_value', turismoVal)
-        tRec.set('variation', +turismoVar.toFixed(4))
-        tRec.set('reference_date', turismoDate)
-        tRec.set('history', historyArr)
-        $app.save(tRec)
-        updatedCount++
+        const rec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
+        comercialVal = rec.getFloat('current_value')
+        comercialDate = rec.getString('reference_date')
       } catch (_) {}
-    }
 
-    // 2. Atualizar Dólar Cartão (PTAX comercial + spread bancário 4.0% + IOF 4.38%)
-    const refBase = comercialVal > 0 ? comercialVal : turismoVal > 0 ? turismoVal / 1.035 : 0
-    if (refBase > 0) {
-      const cartaoVal = +(refBase * 1.04 * 1.0438).toFixed(4)
-      const cartaoDate = comercialDate || turismoDate || new Date().toISOString().slice(0, 10)
+      // 1. Tentar buscar Dólar Turismo na AwesomeAPI (USD-BRLT)
+      let turismoVal = 0
+      let turismoVar = 0
+      let turismoDate = comercialDate || new Date().toISOString().slice(0, 10)
+
       try {
-        const cRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_cartao')
-        const currentHist = cRec.get('history') || []
-        const historyArr = Array.isArray(currentHist) ? currentHist : []
-        const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
-        if (!lastHist || lastHist.date !== cartaoDate) {
-          historyArr.push({ date: cartaoDate, value: cartaoVal })
-          if (historyArr.length > 30) historyArr.shift()
-        } else {
-          lastHist.value = cartaoVal
-        }
-
-        const prevVal = cRec.getFloat('current_value') || +(cartaoVal - 0.02).toFixed(4)
-        const diff = +(cartaoVal - prevVal).toFixed(4)
-        cRec.set('previous_value', prevVal)
-        cRec.set('current_value', cartaoVal)
-        cRec.set('variation', diff)
-        cRec.set('reference_date', cartaoDate)
-        cRec.set('history', historyArr)
-        $app.save(cRec)
-        updatedCount++
-      } catch (_) {}
-    }
-  } catch (errCambio) {
-    console.log('[BORLIM Indicators Sync] Erro moedas: ' + errCambio.message)
-  }
-
-  console.log(
-    '[BORLIM Indicators Sync] Sync completed. Total updated: ' +
-      updatedCount +
-      '/' +
-      seriesMap.length +
-      (failedIndicators.length > 0
-        ? '. Failed: ' + failedIndicators.join(', ')
-        : '. All succeeded.'),
-  )
-
-  return e.json(200, {
-    success: true,
-    message: 'Indicadores sincronizados com sucesso.',
-    updated: updatedCount,
-    total: seriesMap.length,
-    failed: failedIndicators,
-    debug: debugDetails,
-  })
-})
-
-routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
-  const seriesMap = [
-    { code: 'selic', sgsCode: '432' },
-    { code: 'cdi', sgsCode: '4389' },
-    { code: 'ipca_12m', sgsCode: '13522' },
-    { code: 'igpm_12m', sgsCode: '189' },
-    { code: 'dolar_comercial', sgsCode: '1' },
-    { code: 'euro_comercial', sgsCode: '21619' },
-    { code: 'taxa_desemprego', sgsCode: '24369' },
-    { code: 'ibc_br', sgsCode: '24363' },
-  ]
-
-  // Calculate 12-month date range: dataInicial = today - 12 months, dataFinal = today (formatted dd/MM/yyyy)
-  const now = new Date()
-  const past = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
-
-  const pad = (n) => (n < 10 ? '0' + n : '' + n)
-  const dataInicial =
-    pad(past.getDate()) + '/' + pad(past.getMonth() + 1) + '/' + past.getFullYear()
-  const dataFinal = pad(now.getDate()) + '/' + pad(now.getMonth() + 1) + '/' + now.getFullYear()
-
-  let updatedCount = 0
-  const failedIndicators = []
-  const debugDetails = []
-
-  for (let i = 0; i < seriesMap.length; i++) {
-    const item = seriesMap[i]
-    let success = false
-    const maxRetries = 3
-    const url =
-      'https://api.bcb.gov.br/dados/serie/bcdata.sgs.' +
-      item.sgsCode +
-      '/dados?formato=json&dataInicial=' +
-      dataInicial +
-      '&dataFinal=' +
-      dataFinal
-
-    let lastStatus = 0
-    let lastError = ''
-    let pointsReceived = 0
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        const res = $http.send({
-          url: url,
+        const awRes = $http.send({
+          url: 'https://economia.awesomeapi.com.br/json/last/USD-BRLT',
           method: 'GET',
           headers: {
             Accept: 'application/json',
             'User-Agent': 'PortalConsultoriaEconomica/1.0',
           },
-          timeout: 35,
+          timeout: 15,
         })
 
-        lastStatus = res.statusCode
-
-        if (res.statusCode === 200 && Array.isArray(res.json) && res.json.length > 0) {
-          const rawData = res.json
-          pointsReceived = rawData.length
-          const history = []
-
-          for (let j = 0; j < rawData.length; j++) {
-            const pt = rawData[j]
-            // date comes as dd/MM/yyyy
-            let dateStr = pt.data
-            if (dateStr && dateStr.includes('/')) {
-              const parts = dateStr.split('/')
-              if (parts.length === 3) {
-                dateStr = parts[2] + '-' + parts[1] + '-' + parts[0]
-              }
-            }
-            const val = parseFloat(String(pt.valor).replace(',', '.'))
-            if (!isNaN(val)) {
-              history.push({ date: dateStr, value: val })
-            }
+        if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
+          const itemT = awRes.json.USDBRLT
+          const bid = parseFloat(itemT.bid)
+          const ask = parseFloat(itemT.ask)
+          turismoVal = ask > 0 ? ask : bid
+          turismoVar = parseFloat(itemT.varBid || '0')
+          if (itemT.create_date) {
+            turismoDate = itemT.create_date.slice(0, 10)
           }
-
-          if (history.length > 0) {
-            const latest = history[history.length - 1]
-            const previous = history.length > 1 ? history[history.length - 2] : latest
-            const variation = +(latest.value - previous.value).toFixed(2)
-
-            let record = null
-            try {
-              record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
-            } catch (_) {}
-
-            if (record) {
-              record.set('current_value', latest.value)
-              record.set('previous_value', previous.value)
-              record.set('variation', variation)
-              record.set('reference_date', latest.date)
-              record.set('history', history)
-              $app.save(record)
-              updatedCount++
-              success = true
-              console.log(
-                '[BORLIM Indicators Sync] Updated indicator: ' +
-                  item.code +
-                  ' (ref: ' +
-                  latest.date +
-                  ', val: ' +
-                  latest.value +
-                  ', count: ' +
-                  history.length +
-                  ')',
-              )
-              break
-            }
-          }
-        } else {
-          console.log(
-            '[BORLIM Indicators Sync] Attempt ' +
-              attempt +
-              ' for ' +
-              item.code +
-              ' returned status ' +
-              res.statusCode +
-              ' or empty payload',
-          )
         }
-      } catch (err) {
-        lastError = err.message
-        console.log(
-          '[BORLIM Indicators Sync] Attempt ' +
-            attempt +
-            ' failed for ' +
-            item.code +
-            ': ' +
-            err.message,
-        )
+      } catch (e) {
+        console.log('[BORLIM Indicators Sync] Erro AwesomeAPI USD-BRLT: ' + e.message)
       }
 
-      if (attempt < maxRetries) {
-        sleep(2000)
+      if (turismoVal <= 0 && comercialVal > 0) {
+        turismoVal = +(comercialVal * 1.035).toFixed(4)
+        turismoVar = 0.01
       }
+
+      if (turismoVal > 0) {
+        try {
+          const tRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_turismo')
+          const currentHist = tRec.get('history') || []
+          const historyArr = Array.isArray(currentHist) ? currentHist : []
+          const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
+          if (!lastHist || lastHist.date !== turismoDate) {
+            historyArr.push({ date: turismoDate, value: turismoVal })
+            if (historyArr.length > 30) historyArr.shift()
+          } else {
+            lastHist.value = turismoVal
+          }
+
+          const prevVal = tRec.getFloat('current_value') || +(turismoVal - turismoVar).toFixed(4)
+          tRec.set('previous_value', prevVal)
+          tRec.set('current_value', turismoVal)
+          tRec.set('variation', +turismoVar.toFixed(4))
+          tRec.set('reference_date', turismoDate)
+          tRec.set('history', historyArr)
+          $app.save(tRec)
+          updatedCount++
+        } catch (_) {}
+      }
+
+      // 2. Atualizar Dólar Cartão (PTAX comercial + spread bancário 4.0% + IOF 4.38%)
+      const refBase = comercialVal > 0 ? comercialVal : turismoVal > 0 ? turismoVal / 1.035 : 0
+      if (refBase > 0) {
+        const cartaoVal = +(refBase * 1.04 * 1.0438).toFixed(4)
+        const cartaoDate = comercialDate || turismoDate || new Date().toISOString().slice(0, 10)
+        try {
+          const cRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_cartao')
+          const currentHist = cRec.get('history') || []
+          const historyArr = Array.isArray(currentHist) ? currentHist : []
+          const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
+          if (!lastHist || lastHist.date !== cartaoDate) {
+            historyArr.push({ date: cartaoDate, value: cartaoVal })
+            if (historyArr.length > 30) historyArr.shift()
+          } else {
+            lastHist.value = cartaoVal
+          }
+
+          const prevVal = cRec.getFloat('current_value') || +(cartaoVal - 0.02).toFixed(4)
+          const diff = +(cartaoVal - prevVal).toFixed(4)
+          cRec.set('previous_value', prevVal)
+          cRec.set('current_value', cartaoVal)
+          cRec.set('variation', diff)
+          cRec.set('reference_date', cartaoDate)
+          cRec.set('history', historyArr)
+          $app.save(cRec)
+          updatedCount++
+        } catch (_) {}
+      }
+    } catch (errCambio) {
+      console.log('[BORLIM Indicators Sync] Erro moedas: ' + errCambio.message)
     }
 
-    debugDetails.push({
-      code: item.code,
-      sgsCode: item.sgsCode,
-      success: success,
-      status: lastStatus,
-      points: pointsReceived,
-      error: lastError,
+    console.log(
+      '[BORLIM Indicators Sync] Manual sync completed. Total updated: ' +
+        updatedCount +
+        '/' +
+        seriesMap.length +
+        (failedIndicators.length > 0
+          ? '. Failed: ' + failedIndicators.join(', ')
+          : '. All succeeded.'),
+    )
+
+    return e.json(200, {
+      success: true,
+      message: 'Indicadores sincronizados com sucesso.',
+      updated: updatedCount,
+      total: seriesMap.length,
+      failed: failedIndicators,
+      debug: debugDetails,
     })
-
-    if (!success) {
-      failedIndicators.push(item.code)
-    }
-  }
-
-  // Atualizar Dólar Turismo e Dólar Cartão a partir de cotação pública AwesomeAPI / derivada da PTAX
-  try {
-    let comercialVal = 0
-    let comercialDate = ''
-    try {
-      const rec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
-      comercialVal = rec.getFloat('current_value')
-      comercialDate = rec.getString('reference_date')
-    } catch (_) {}
-
-    // 1. Tentar buscar Dólar Turismo na AwesomeAPI (USD-BRLT)
-    let turismoVal = 0
-    let turismoVar = 0
-    let turismoDate = comercialDate || new Date().toISOString().slice(0, 10)
-
-    try {
-      const awRes = $http.send({
-        url: 'https://economia.awesomeapi.com.br/json/last/USD-BRLT',
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'PortalConsultoriaEconomica/1.0',
-        },
-        timeout: 15,
-      })
-
-      if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
-        const itemT = awRes.json.USDBRLT
-        const bid = parseFloat(itemT.bid)
-        const ask = parseFloat(itemT.ask)
-        turismoVal = ask > 0 ? ask : bid
-        turismoVar = parseFloat(itemT.varBid || '0')
-        if (itemT.create_date) {
-          turismoDate = itemT.create_date.slice(0, 10)
-        }
-      }
-    } catch (e) {
-      console.log('[BORLIM Indicators Sync] Erro AwesomeAPI USD-BRLT: ' + e.message)
-    }
-
-    if (turismoVal <= 0 && comercialVal > 0) {
-      turismoVal = +(comercialVal * 1.035).toFixed(4)
-      turismoVar = 0.01
-    }
-
-    if (turismoVal > 0) {
-      try {
-        const tRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_turismo')
-        const currentHist = tRec.get('history') || []
-        const historyArr = Array.isArray(currentHist) ? currentHist : []
-        const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
-        if (!lastHist || lastHist.date !== turismoDate) {
-          historyArr.push({ date: turismoDate, value: turismoVal })
-          if (historyArr.length > 30) historyArr.shift()
-        } else {
-          lastHist.value = turismoVal
-        }
-
-        const prevVal = tRec.getFloat('current_value') || +(turismoVal - turismoVar).toFixed(4)
-        tRec.set('previous_value', prevVal)
-        tRec.set('current_value', turismoVal)
-        tRec.set('variation', +turismoVar.toFixed(4))
-        tRec.set('reference_date', turismoDate)
-        tRec.set('history', historyArr)
-        $app.save(tRec)
-        updatedCount++
-      } catch (_) {}
-    }
-
-    // 2. Atualizar Dólar Cartão (PTAX comercial + spread bancário 4.0% + IOF 4.38%)
-    const refBase = comercialVal > 0 ? comercialVal : turismoVal > 0 ? turismoVal / 1.035 : 0
-    if (refBase > 0) {
-      const cartaoVal = +(refBase * 1.04 * 1.0438).toFixed(4)
-      const cartaoDate = comercialDate || turismoDate || new Date().toISOString().slice(0, 10)
-      try {
-        const cRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_cartao')
-        const currentHist = cRec.get('history') || []
-        const historyArr = Array.isArray(currentHist) ? currentHist : []
-        const lastHist = historyArr.length > 0 ? historyArr[historyArr.length - 1] : null
-        if (!lastHist || lastHist.date !== cartaoDate) {
-          historyArr.push({ date: cartaoDate, value: cartaoVal })
-          if (historyArr.length > 30) historyArr.shift()
-        } else {
-          lastHist.value = cartaoVal
-        }
-
-        const prevVal = cRec.getFloat('current_value') || +(cartaoVal - 0.02).toFixed(4)
-        const diff = +(cartaoVal - prevVal).toFixed(4)
-        cRec.set('previous_value', prevVal)
-        cRec.set('current_value', cartaoVal)
-        cRec.set('variation', diff)
-        cRec.set('reference_date', cartaoDate)
-        cRec.set('history', historyArr)
-        $app.save(cRec)
-        updatedCount++
-      } catch (_) {}
-    }
-  } catch (errCambio) {
-    console.log('[BORLIM Indicators Sync] Erro moedas: ' + errCambio.message)
-  }
-
-  console.log(
-    '[BORLIM Indicators Sync] Manual sync completed. Total updated: ' +
-      updatedCount +
-      '/' +
-      seriesMap.length +
-      (failedIndicators.length > 0
-        ? '. Failed: ' + failedIndicators.join(', ')
-        : '. All succeeded.'),
-  )
-
-  return e.json(200, {
-    success: true,
-    message: 'Indicadores sincronizados com sucesso.',
-    updated: updatedCount,
-    total: seriesMap.length,
-    failed: failedIndicators,
-    debug: debugDetails,
-  })
-})
+  },
+  $apis.requireAuth(),
+)

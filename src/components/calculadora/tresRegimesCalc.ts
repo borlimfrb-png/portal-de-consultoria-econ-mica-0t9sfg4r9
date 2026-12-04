@@ -396,7 +396,18 @@ export function calcularLucroReal(e: EntradaTresRegimes): ResultadoLucroReal {
   // comércio + serviços) − ICMS das vendas; se o usuário digitou um valor no
   // campo do bloco Débitos, ele prevalece sobre o automático.
   const basePisCofinsAutomatica = !basePisCofinsEditadaDe(e.blocoComum)
-  const basePisCofinsDisplay = basePisCofinsRealDe(e.blocoComum, receitaTotal, icms.debito)
+  const ipi = calcularImpostoLiquido(
+    receitaTotal,
+    compras,
+    e.blocoComum.pctIpiVendas,
+    e.blocoComum.pctIpiCompras,
+  )
+  const basePisCofinsDisplay = basePisCofinsRealDe(
+    e.blocoComum,
+    receitaTotal,
+    icms.debito,
+    ipi.debito,
+  )
   const basePisCofins = parseCurrency(basePisCofinsDisplay)
 
   const pis = calcularImpostoLiquido(
@@ -410,12 +421,6 @@ export function calcularLucroReal(e: EntradaTresRegimes): ResultadoLucroReal {
     compras,
     pctReal.pctCofinsVendas,
     pctReal.pctCofinsCompras,
-  )
-  const ipi = calcularImpostoLiquido(
-    receitaTotal,
-    compras,
-    e.blocoComum.pctIpiVendas,
-    e.blocoComum.pctIpiCompras,
   )
 
   // Bloco CUSTOS E DESPESAS — deduzido do lucro real (base do IRPJ/CSLL).
@@ -700,6 +705,7 @@ export function calcularMemoriaLucroReal(r: ResultadoLucroReal): LinhaMemoria[] 
       a.basePisCofinsAutomatica,
       r.receitaTotal,
       r.icms.debito,
+      r.ipi?.debito ?? 0,
     ),
   )
 

@@ -39,12 +39,23 @@ export default function Indicadores() {
 
   const loadIndicators = async () => {
     setLoading(true)
-    const data = await getEconomicIndicators()
-    setIndicators(data)
-    setLoading(false)
-    setLastUpdatedTime(
-      new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-    )
+    try {
+      const data = await getEconomicIndicators()
+      setIndicators(Array.isArray(data) ? data : [])
+    } catch (error) {
+      console.error('Falha ao carregar indicadores econômicos:', error)
+      toast({
+        title: 'Não foi possível carregar os indicadores',
+        description: 'Tente novamente em instantes ou recarregue a página.',
+        variant: 'destructive',
+      })
+      setIndicators([])
+    } finally {
+      setLoading(false)
+      setLastUpdatedTime(
+        new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      )
+    }
   }
 
   useEffect(() => {
