@@ -64,12 +64,22 @@ export default function Indicadores() {
 
   // Real-time synchronization
   useRealtime<EconomicIndicator>('economic_indicators', () => {
-    getEconomicIndicators().then((data) => {
-      setIndicators(data)
-      setLastUpdatedTime(
-        new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      )
-    })
+    getEconomicIndicators()
+      .then((data) => {
+        setIndicators(Array.isArray(data) ? data : [])
+        setLastUpdatedTime(
+          new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+        )
+      })
+      .catch((error) => {
+        console.error('Falha ao atualizar indicadores econômicos em tempo real:', error)
+        setIndicators([])
+        toast({
+          title: 'Não foi possível atualizar os indicadores',
+          description: 'Tente novamente em instantes ou recarregue a página.',
+          variant: 'destructive',
+        })
+      })
   })
 
   const handleManualSync = async () => {
