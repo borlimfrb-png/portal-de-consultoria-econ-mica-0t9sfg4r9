@@ -262,6 +262,69 @@ routerAdd(
       console.log('[BORLIM Indicators Sync] Erro moedas: ' + errCambio.message)
     }
 
+    // Dólar À Vista (AwesomeAPI USD-BRL); Dólar Futuro e Dólar Paralelo são derivados da PTAX
+    try {
+      const gravarDolar = (code, valor, data) => {
+        const rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
+        const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
+        const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
+        if (!ultimo || ultimo.date !== data) {
+          hist.push({ date: data, value: valor })
+          if (hist.length > 30) hist.shift()
+        } else {
+          ultimo.value = valor
+        }
+        const anterior = rec.getFloat('current_value') || valor
+        rec.set('previous_value', +anterior.toFixed(4))
+        rec.set('current_value', valor)
+        rec.set('variation', +(valor - anterior).toFixed(4))
+        rec.set('reference_date', data)
+        rec.set('history', hist)
+        $app.save(rec)
+        updatedCount++
+      }
+
+      const ptaxRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
+      const ptax = ptaxRec.getFloat('current_value')
+      const ptaxData = ptaxRec.getString('reference_date') || new Date().toISOString().slice(0, 10)
+
+      try {
+        const awRes = $http.send({
+          url: 'https://economia.awesomeapi.com.br/json/last/USD-BRL',
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'PortalConsultoriaEconomica/1.0',
+          },
+          timeout: 15,
+        })
+        if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRL) {
+          const itemS = awRes.json.USDBRL
+          const ask = parseFloat(itemS.ask)
+          const bid = parseFloat(itemS.bid)
+          const spot = ask > 0 ? ask : bid
+          const spotData = itemS.create_date ? itemS.create_date.slice(0, 10) : ptaxData
+          if (spot > 0) gravarDolar('dolar_a_vista', +spot.toFixed(4), spotData)
+        }
+      } catch (e) {
+        console.log('[BORLIM Indicators Sync] Erro AwesomeAPI USD-BRL: ' + e.message)
+      }
+
+      if (ptax > 0) {
+        let cdi = 0
+        try {
+          cdi = $app
+            .findFirstRecordByData('economic_indicators', 'code', 'cdi')
+            .getFloat('current_value')
+        } catch (_) {}
+        const futuro = cdi > 0 ? ptax * Math.pow(1 + cdi / 100, 30 / 365) : ptax
+        gravarDolar('dolar_futuro', +futuro.toFixed(4), ptaxData)
+        gravarDolar('dolar_paralelo', +(ptax * 1.02).toFixed(4), ptaxData)
+      }
+    } catch (errDolares) {
+      console.log('[BORLIM Indicators Sync] Erro dólares derivados: ' + errDolares.message)
+    }
+
     console.log(
       '[BORLIM Indicators Sync] Sync completed. Total updated: ' +
         updatedCount +
@@ -544,6 +607,69 @@ routerAdd(
       }
     } catch (errCambio) {
       console.log('[BORLIM Indicators Sync] Erro moedas: ' + errCambio.message)
+    }
+
+    // Dólar À Vista (AwesomeAPI USD-BRL); Dólar Futuro e Dólar Paralelo são derivados da PTAX
+    try {
+      const gravarDolar = (code, valor, data) => {
+        const rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
+        const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
+        const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
+        if (!ultimo || ultimo.date !== data) {
+          hist.push({ date: data, value: valor })
+          if (hist.length > 30) hist.shift()
+        } else {
+          ultimo.value = valor
+        }
+        const anterior = rec.getFloat('current_value') || valor
+        rec.set('previous_value', +anterior.toFixed(4))
+        rec.set('current_value', valor)
+        rec.set('variation', +(valor - anterior).toFixed(4))
+        rec.set('reference_date', data)
+        rec.set('history', hist)
+        $app.save(rec)
+        updatedCount++
+      }
+
+      const ptaxRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
+      const ptax = ptaxRec.getFloat('current_value')
+      const ptaxData = ptaxRec.getString('reference_date') || new Date().toISOString().slice(0, 10)
+
+      try {
+        const awRes = $http.send({
+          url: 'https://economia.awesomeapi.com.br/json/last/USD-BRL',
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'PortalConsultoriaEconomica/1.0',
+          },
+          timeout: 15,
+        })
+        if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRL) {
+          const itemS = awRes.json.USDBRL
+          const ask = parseFloat(itemS.ask)
+          const bid = parseFloat(itemS.bid)
+          const spot = ask > 0 ? ask : bid
+          const spotData = itemS.create_date ? itemS.create_date.slice(0, 10) : ptaxData
+          if (spot > 0) gravarDolar('dolar_a_vista', +spot.toFixed(4), spotData)
+        }
+      } catch (e) {
+        console.log('[BORLIM Indicators Sync] Erro AwesomeAPI USD-BRL: ' + e.message)
+      }
+
+      if (ptax > 0) {
+        let cdi = 0
+        try {
+          cdi = $app
+            .findFirstRecordByData('economic_indicators', 'code', 'cdi')
+            .getFloat('current_value')
+        } catch (_) {}
+        const futuro = cdi > 0 ? ptax * Math.pow(1 + cdi / 100, 30 / 365) : ptax
+        gravarDolar('dolar_futuro', +futuro.toFixed(4), ptaxData)
+        gravarDolar('dolar_paralelo', +(ptax * 1.02).toFixed(4), ptaxData)
+      }
+    } catch (errDolares) {
+      console.log('[BORLIM Indicators Sync] Erro dólares derivados: ' + errDolares.message)
     }
 
     console.log(

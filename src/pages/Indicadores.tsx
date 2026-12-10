@@ -27,6 +27,7 @@ import { useRealtime } from '@/hooks/use-realtime'
 import IndicatorAreaChart from '@/components/IndicatorAreaChart'
 import Sparkline from '@/components/Sparkline'
 import InvestmentsSection from '@/components/InvestmentsSection'
+import DolaresSection from '@/components/DolaresSection'
 import { EconomicRates } from '@/data/investments'
 import { toast } from '@/hooks/use-toast'
 
@@ -446,6 +447,11 @@ export default function Indicadores() {
               )
             })}
           </div>
+        )}
+
+        {/* 3b. Dólares: tabela das cotações cadastradas e função de cada tipo */}
+        {(selectedCategory === 'all' || selectedCategory === 'cambio') && (
+          <DolaresSection indicators={indicators} loading={loading} />
         )}
 
         {/* 4. COMPARATIVO SECTION (IPCA 12m vs IGP-M) */}
