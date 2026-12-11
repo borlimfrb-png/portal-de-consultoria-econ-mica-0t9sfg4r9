@@ -1,10 +1,12 @@
 // Scheduled job to fetch indicators and update PocketBase
 // Runs every 6 hours (0 */6 * * *)
 //
-// Fonte das séries SGS: cadeia BCB → r.jina.ai (ver pocketbase/hooks/sgs_fetch.js).
-// Desde 01/12/2026 o BCB devolve 403 a toda saída HTTP do backend Skip Cloud;
-// o fallback r.jina.ai devolve o mesmo JSON do BCB e o formato gravado na
-// coleção economic_indicators não muda.
+// Fonte das séries SGS: cadeia em pocketbase/hooks/sgs_fetch.js
+// (BCB → r.jina.ai → allorigins → corsproxy). Desde 01/12/2026 o BCB devolve
+// 403 a toda saída HTTP do backend Skip Cloud; o formato gravado na coleção
+// economic_indicators não muda. Dólar/Euro comercial (PTAX) têm reserva na
+// AwesomeAPI (buscarHistoricoAwesome).
+
 cronAdd('update_economic_indicators', '0 */6 * * *', () => {
   const seriesMap = [
     {
@@ -56,6 +58,8 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
       unit: 'R$',
       freq: 'Diário',
       desc: 'Cotação oficial de fechamento da taxa de câmbio do Dólar Americano calculada pelo Banco Central (PTAX).',
+      fallbackAwesome: 'USD-BRL',
+      fatorFallback: 1.0,
     },
     {
       code: 'euro_comercial',
@@ -66,6 +70,8 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
       unit: 'R$',
       freq: 'Diário',
       desc: 'Taxa de câmbio oficial do Euro frente ao Real.',
+      fallbackAwesome: 'EUR-BRL',
+      fatorFallback: 1.0,
     },
     {
       code: 'taxa_desemprego',
@@ -141,6 +147,24 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     const resultado = buscarSerieSgs(item.sgsCode, dataInicial, dataFinal, maxRetries)
     const history = resultado ? converterPontosBcb(resultado.pontos) : []
 
+    if (history.length === 0 && item.fallbackAwesome) {
+      // Fallback do dólar/euro comercial: AwesomeAPI (USD-BRL / EUR-BRL),
+      // mantendo a série SGS como fonte primária no próximo ciclo.
+      const fbHist = buscarHistoricoAwesome(item.fallbackAwesome, 30)
+      if (fbHist && fbHist.length > 0) {
+        for (let h = 0; h < fbHist.length; h++) history.push(fbHist[h])
+        console.log(
+          '[BORLIM Indicators] Fallback AwesomeAPI usado para ' +
+            item.code +
+            ' (ref: ' +
+            fbHist[fbHist.length - 1].date +
+            ', val: ' +
+            fbHist[fbHist.length - 1].value +
+            ')',
+        )
+      }
+    }
+
     if (history.length > 0) {
       const latest = history[history.length - 1]
       const previous = history.length > 1 ? history[history.length - 2] : latest
@@ -168,7 +192,7 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
             ', val: ' +
             latest.value +
             ', fonte: ' +
-            resultado.source +
+            (resultado ? resultado.source : 'AwesomeAPI (fallback)') +
             ')',
         )
       } else {
@@ -183,6 +207,47 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     }
   }
 
+  // ---- Reserva de câmbio via AwesomeAPI -----------------------------------
+  // dolar_comercial (SGS 1 = PTAX USD) e euro_comercial (SGS 21619 = PTAX EUR)
+  // podem falhar em toda a cadeia SGS; nesse caso usam o histórico diário da
+  // AwesomeAPI (USD-BRL / EUR-BRL) como fonte reserva. A série SGS permanece
+  // como fonte primária; o formato gravado em history não muda.
+  const fallbackCambioAwesome = (code, par) => {
+    const idx = failedIndicators.indexOf(code)
+    if (idx === -1) return
+    const hist = buscarHistoricoAwesome(par, 30)
+    if (!hist || hist.length === 0) return
+    const latest = hist[hist.length - 1]
+    const previous = hist.length > 1 ? hist[hist.length - 2] : latest
+    let record = null
+    try {
+      record = $app.findFirstRecordByData('economic_indicators', 'code', code)
+    } catch (_) {
+      return
+    }
+    record.set('current_value', latest.value)
+    record.set('previous_value', previous.value)
+    record.set('variation', +(latest.value - previous.value).toFixed(4))
+    record.set('reference_date', latest.date)
+    record.set('history', hist)
+    $app.save(record)
+    updatedCount++
+    failedIndicators.splice(idx, 1)
+    console.log(
+      '[BORLIM Indicators] Updated indicator: ' +
+        code +
+        ' (ref: ' +
+        latest.date +
+        ', val: ' +
+        latest.value +
+        ', fonte: AwesomeAPI ' +
+        par +
+        ')',
+    )
+  }
+  fallbackCambioAwesome('dolar_comercial', 'USD-BRL')
+  fallbackCambioAwesome('euro_comercial', 'EUR-BRL')
+
   // Atualizar Dólar Turismo e Dólar Cartão a partir de cotação pública AwesomeAPI / derivada da PTAX
   try {
     let comercialVal = 0
@@ -194,23 +259,13 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     } catch (_) {}
 
     // 1. Tentar buscar Dólar Turismo na AwesomeAPI (USD-BRLT)
-    let turismoUpdated = false
     let turismoVal = 0
     let turismoVar = 0
     let turismoDate = comercialDate || new Date().toISOString().slice(0, 10)
 
     try {
-      const awRes = $http.send({
-        url: 'https://economia.awesomeapi.com.br/json/last/USD-BRLT',
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'PortalConsultoriaEconomica/1.0',
-        },
-        timeout: 15,
-      })
-
-      if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
+      const awRes = enviarHttpAwesome('https://economia.awesomeapi.com.br/json/last/USD-BRLT', 15)
+      if (awRes && awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
         const itemT = awRes.json.USDBRLT
         const bid = parseFloat(itemT.bid)
         const ask = parseFloat(itemT.ask)
@@ -250,7 +305,6 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
         tRec.set('reference_date', turismoDate)
         tRec.set('history', historyArr)
         $app.save(tRec)
-        turismoUpdated = true
         updatedCount++
       } catch (_) {}
     }
@@ -290,19 +344,69 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     )
   }
 
+  // Dólar À Vista (AwesomeAPI USD-BRL); Dólar Futuro e Dólar Paralelo são derivados da PTAX
+  try {
+    const gravarDolar = (code, valor, data) => {
+      const rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
+      const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
+      const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
+      if (!ultimo || ultimo.date !== data) {
+        hist.push({ date: data, value: valor })
+        if (hist.length > 30) hist.shift()
+      } else {
+        ultimo.value = valor
+      }
+      const anterior = rec.getFloat('current_value') || valor
+      rec.set('previous_value', +anterior.toFixed(4))
+      rec.set('current_value', valor)
+      rec.set('variation', +(valor - anterior).toFixed(4))
+      rec.set('reference_date', data)
+      rec.set('history', hist)
+      $app.save(rec)
+      updatedCount++
+    }
+
+    const ptaxRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
+    const ptax = ptaxRec.getFloat('current_value')
+    const ptaxData = ptaxRec.getString('reference_date') || new Date().toISOString().slice(0, 10)
+
+    try {
+      const awRes = enviarHttpAwesome('https://economia.awesomeapi.com.br/json/last/USD-BRL', 15)
+      if (awRes && awRes.statusCode === 200 && awRes.json && awRes.json.USDBRL) {
+        const itemS = awRes.json.USDBRL
+        const ask = parseFloat(itemS.ask)
+        const bid = parseFloat(itemS.bid)
+        const spot = ask > 0 ? ask : bid
+        const spotData = itemS.create_date ? itemS.create_date.slice(0, 10) : ptaxData
+        if (spot > 0) gravarDolar('dolar_a_vista', +spot.toFixed(4), spotData)
+      }
+    } catch (e) {
+      console.log('[BORLIM Indicators] Erro AwesomeAPI USD-BRL: ' + e.message)
+    }
+
+    if (ptax > 0) {
+      let cdi = 0
+      try {
+        cdi = $app
+          .findFirstRecordByData('economic_indicators', 'code', 'cdi')
+          .getFloat('current_value')
+      } catch (_) {}
+      const futuro = cdi > 0 ? ptax * Math.pow(1 + cdi / 100, 30 / 365) : ptax
+      gravarDolar('dolar_futuro', +futuro.toFixed(4), ptaxData)
+      gravarDolar('dolar_paralelo', +(ptax * 1.02).toFixed(4), ptaxData)
+    }
+  } catch (errDolares) {
+    console.log('[BORLIM Indicators] Erro dólares derivados: ' + errDolares.message)
+  }
+
   // Euro (EUR-BRL), Bitcoin (BTC-BRL) e Ouro grama (XAU-BRL) via AwesomeAPI.
   // Falhas ficam isoladas neste bloco: não derrubam os demais indicadores.
   try {
-    const awRes = $http.send({
-      url: 'https://economia.awesomeapi.com.br/json/last/EUR-BRL,BTC-BRL,XAU-BRL',
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'PortalConsultoriaEconomica/1.0',
-      },
-      timeout: 15,
-    })
-    if (awRes.statusCode === 200 && awRes.json) {
+    const awRes = enviarHttpAwesome(
+      'https://economia.awesomeapi.com.br/json/last/EUR-BRL,BTC-BRL,XAU-BRL',
+      15,
+    )
+    if (awRes && awRes.statusCode === 200 && awRes.json) {
       const gravarCotacao = (code, item, decimais) => {
         if (!item) return false
         const bid = parseFloat(item.bid)

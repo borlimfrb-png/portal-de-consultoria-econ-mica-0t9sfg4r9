@@ -1,7 +1,7 @@
 // Endpoint de sincronização manual de indicadores: exige login (middleware
 // $apis.requireAuth) e papel de administrador (is_admin) para executar.
 //
-// A lógica de sincronização (SGS/BCB + AwesomeAPI + derivados de PTAX) é
+// A lógica de sincronização (cadeia SGS + AwesomeAPI + derivados de PTAX) é
 // compartilhada pelas duas rotas (GET e POST) através de executarSyncIndicators,
 // para que qualquer ajuste de fonte valha para os dois métodos.
 //
@@ -116,6 +116,47 @@ function executarSyncIndicators(e) {
     }
   }
 
+  // ---- Reserva de câmbio via AwesomeAPI -----------------------------------
+  // dolar_comercial (SGS 1 = PTAX USD) e euro_comercial (SGS 21619 = PTAX EUR)
+  // podem falhar em toda a cadeia SGS; nesse caso usam o histórico diário da
+  // AwesomeAPI (USD-BRL / EUR-BRL) como fonte reserva. A série SGS permanece
+  // como fonte primária; o formato gravado em history não muda.
+  const fallbackCambioAwesome = (code, par) => {
+    const idx = failedIndicators.indexOf(code)
+    if (idx === -1) return
+    const hist = buscarHistoricoAwesome(par, 30)
+    if (!hist || hist.length === 0) return
+    const latest = hist[hist.length - 1]
+    const previous = hist.length > 1 ? hist[hist.length - 2] : latest
+    let record = null
+    try {
+      record = $app.findFirstRecordByData('economic_indicators', 'code', code)
+    } catch (_) {
+      return
+    }
+    record.set('current_value', latest.value)
+    record.set('previous_value', previous.value)
+    record.set('variation', +(latest.value - previous.value).toFixed(4))
+    record.set('reference_date', latest.date)
+    record.set('history', hist)
+    $app.save(record)
+    updatedCount++
+    failedIndicators.splice(idx, 1)
+    console.log(
+      '[BORLIM Indicators Sync] Updated indicator: ' +
+        code +
+        ' (ref: ' +
+        latest.date +
+        ', val: ' +
+        latest.value +
+        ', fonte: AwesomeAPI ' +
+        par +
+        ')',
+    )
+  }
+  fallbackCambioAwesome('dolar_comercial', 'USD-BRL')
+  fallbackCambioAwesome('euro_comercial', 'EUR-BRL')
+
   // Atualizar Dólar Turismo e Dólar Cartão a partir de cotação pública AwesomeAPI / derivada da PTAX
   try {
     let comercialVal = 0
@@ -132,17 +173,9 @@ function executarSyncIndicators(e) {
     let turismoDate = comercialDate || new Date().toISOString().slice(0, 10)
 
     try {
-      const awRes = $http.send({
-        url: 'https://economia.awesomeapi.com.br/json/last/USD-BRLT',
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'PortalConsultoriaEconomica/1.0',
-        },
-        timeout: 15,
-      })
+      const awRes = enviarHttpAwesome('https://economia.awesomeapi.com.br/json/last/USD-BRLT', 15)
 
-      if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
+      if (awRes && awRes.statusCode === 200 && awRes.json && awRes.json.USDBRLT) {
         const itemT = awRes.json.USDBRLT
         const bid = parseFloat(itemT.bid)
         const ask = parseFloat(itemT.ask)
@@ -244,16 +277,8 @@ function executarSyncIndicators(e) {
     const ptaxData = ptaxRec.getString('reference_date') || new Date().toISOString().slice(0, 10)
 
     try {
-      const awRes = $http.send({
-        url: 'https://economia.awesomeapi.com.br/json/last/USD-BRL',
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'PortalConsultoriaEconomica/1.0',
-        },
-        timeout: 15,
-      })
-      if (awRes.statusCode === 200 && awRes.json && awRes.json.USDBRL) {
+      const awRes = enviarHttpAwesome('https://economia.awesomeapi.com.br/json/last/USD-BRL', 15)
+      if (awRes && awRes.statusCode === 200 && awRes.json && awRes.json.USDBRL) {
         const itemS = awRes.json.USDBRL
         const ask = parseFloat(itemS.ask)
         const bid = parseFloat(itemS.bid)
@@ -283,16 +308,11 @@ function executarSyncIndicators(e) {
   // Euro (EUR-BRL), Bitcoin (BTC-BRL) e Ouro grama (XAU-BRL) via AwesomeAPI.
   // Falhas ficam isoladas neste bloco: não derrubam os demais indicadores.
   try {
-    const awRes = $http.send({
-      url: 'https://economia.awesomeapi.com.br/json/last/EUR-BRL,BTC-BRL,XAU-BRL',
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'PortalConsultoriaEconomica/1.0',
-      },
-      timeout: 15,
-    })
-    if (awRes.statusCode === 200 && awRes.json) {
+    const awRes = enviarHttpAwesome(
+      'https://economia.awesomeapi.com.br/json/last/EUR-BRL,BTC-BRL,XAU-BRL',
+      15,
+    )
+    if (awRes && awRes.statusCode === 200 && awRes.json) {
       const gravarCotacao = (code, item, decimais) => {
         if (!item) return false
         const bid = parseFloat(item.bid)
