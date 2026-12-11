@@ -4,6 +4,11 @@
 // A lógica de sincronização (SGS/BCB + AwesomeAPI + derivados de PTAX) é
 // compartilhada pelas duas rotas (GET e POST) através de executarSyncIndicators,
 // para que qualquer ajuste de fonte valha para os dois métodos.
+//
+// Fonte das séries SGS: cadeia BCB → r.jina.ai (ver pocketbase/hooks/sgs_fetch.js).
+// Desde 01/12/2026 o BCB devolve 403 a toda saída HTTP do backend Skip Cloud;
+// o fallback r.jina.ai devolve o mesmo JSON do BCB e o formato gravado na
+// coleção economic_indicators não muda.
 
 function executarSyncIndicators(e) {
   const auth = e.auth
@@ -39,114 +44,56 @@ function executarSyncIndicators(e) {
 
   for (let i = 0; i < seriesMap.length; i++) {
     const item = seriesMap[i]
-    let success = false
     const maxRetries = 3
-    const url =
-      'https://api.bcb.gov.br/dados/serie/bcdata.sgs.' +
-      item.sgsCode +
-      '/dados?formato=json&dataInicial=' +
-      dataInicial +
-      '&dataFinal=' +
-      dataFinal
+
+    const resultado = buscarSerieSgs(item.sgsCode, dataInicial, dataFinal, maxRetries)
+    const history = resultado ? converterPontosBcb(resultado.pontos) : []
 
     let lastStatus = 0
     let lastError = ''
     let pointsReceived = 0
+    let success = false
 
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    if (resultado && history.length > 0) {
+      lastStatus = 200
+      pointsReceived = history.length
+
+      const latest = history[history.length - 1]
+      const previous = history.length > 1 ? history[history.length - 2] : latest
+      const variation = +(latest.value - previous.value).toFixed(2)
+
+      let record = null
       try {
-        const res = $http.send({
-          url: url,
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'PortalConsultoriaEconomica/1.0',
-          },
-          timeout: 35,
-        })
+        record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
+      } catch (_) {}
 
-        lastStatus = res.statusCode
-
-        if (res.statusCode === 200 && Array.isArray(res.json) && res.json.length > 0) {
-          const rawData = res.json
-          pointsReceived = rawData.length
-          const history = []
-
-          for (let j = 0; j < rawData.length; j++) {
-            const pt = rawData[j]
-            // date comes as dd/MM/yyyy
-            let dateStr = pt.data
-            if (dateStr && dateStr.includes('/')) {
-              const parts = dateStr.split('/')
-              if (parts.length === 3) {
-                dateStr = parts[2] + '-' + parts[1] + '-' + parts[0]
-              }
-            }
-            const val = parseFloat(String(pt.valor).replace(',', '.'))
-            if (!isNaN(val)) {
-              history.push({ date: dateStr, value: val })
-            }
-          }
-
-          if (history.length > 0) {
-            const latest = history[history.length - 1]
-            const previous = history.length > 1 ? history[history.length - 2] : latest
-            const variation = +(latest.value - previous.value).toFixed(2)
-
-            let record = null
-            try {
-              record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
-            } catch (_) {}
-
-            if (record) {
-              record.set('current_value', latest.value)
-              record.set('previous_value', previous.value)
-              record.set('variation', variation)
-              record.set('reference_date', latest.date)
-              record.set('history', history)
-              $app.save(record)
-              updatedCount++
-              success = true
-              console.log(
-                '[BORLIM Indicators Sync] Updated indicator: ' +
-                  item.code +
-                  ' (ref: ' +
-                  latest.date +
-                  ', val: ' +
-                  latest.value +
-                  ', count: ' +
-                  history.length +
-                  ')',
-              )
-              break
-            }
-          }
-        } else {
-          console.log(
-            '[BORLIM Indicators Sync] Attempt ' +
-              attempt +
-              ' for ' +
-              item.code +
-              ' returned status ' +
-              res.statusCode +
-              ' or empty payload',
-          )
-        }
-      } catch (err) {
-        lastError = err.message
+      if (record) {
+        record.set('current_value', latest.value)
+        record.set('previous_value', previous.value)
+        record.set('variation', variation)
+        record.set('reference_date', latest.date)
+        record.set('history', history)
+        $app.save(record)
+        updatedCount++
+        success = true
         console.log(
-          '[BORLIM Indicators Sync] Attempt ' +
-            attempt +
-            ' failed for ' +
+          '[BORLIM Indicators Sync] Updated indicator: ' +
             item.code +
-            ': ' +
-            err.message,
+            ' (ref: ' +
+            latest.date +
+            ', val: ' +
+            latest.value +
+            ', count: ' +
+            history.length +
+            ', fonte: ' +
+            resultado.source +
+            ')',
         )
+      } else {
+        lastError = 'registro ' + item.code + ' não encontrado na coleção'
       }
-
-      if (attempt < maxRetries) {
-        sleep(2000)
-      }
+    } else {
+      lastError = 'todas as fontes falharam (BCB e fallback)'
     }
 
     debugDetails.push({
@@ -155,6 +102,7 @@ function executarSyncIndicators(e) {
       success: success,
       status: lastStatus,
       points: pointsReceived,
+      fonte: resultado ? resultado.source : 'nenhuma',
       error: lastError,
     })
 

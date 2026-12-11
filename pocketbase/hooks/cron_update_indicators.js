@@ -1,6 +1,13 @@
-// Scheduled job to fetch indicators from BCB SGS API and update PocketBase
+// Scheduled job to fetch indicators and update PocketBase
 // Runs every 6 hours (0 */6 * * *)
+//
+// Fonte das séries SGS: cadeia BCB → r.jina.ai (ver pocketbase/hooks/sgs_fetch.js).
+// Desde 01/12/2026 o BCB devolve 403 a toda saída HTTP do backend Skip Cloud;
+// o fallback r.jina.ai devolve o mesmo JSON do BCB e o formato gravado na
+// coleção economic_indicators não muda.
 cronAdd('update_economic_indicators', '0 */6 * * *', () => {
+  // TEMP-VALIDACAO: rodar uma vez so (remover apos testar a cadeia de fontes)
+  if ($os.getenv('SGS_VALIDACAO_RUN') !== '1') return
   const seriesMap = [
     {
       code: 'selic',
@@ -100,102 +107,45 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     const item = seriesMap[i]
     let success = false
     const maxRetries = 3
-    const url =
-      'https://api.bcb.gov.br/dados/serie/bcdata.sgs.' +
-      item.sgsCode +
-      '/dados?formato=json&dataInicial=' +
-      dataInicial +
-      '&dataFinal=' +
-      dataFinal
 
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const resultado = buscarSerieSgs(item.sgsCode, dataInicial, dataFinal, maxRetries)
+    const history = resultado ? converterPontosBcb(resultado.pontos) : []
+
+    if (history.length > 0) {
+      const latest = history[history.length - 1]
+      const previous = history.length > 1 ? history[history.length - 2] : latest
+      const variation = +(latest.value - previous.value).toFixed(2)
+
+      let record = null
       try {
-        const res = $http.send({
-          url: url,
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'PortalConsultoriaEconomica/1.0',
-          },
-          timeout: 35,
-        })
+        record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
+      } catch (_) {}
 
-        if (res.statusCode === 200 && Array.isArray(res.json) && res.json.length > 0) {
-          const rawData = res.json
-          const history = []
-
-          for (let j = 0; j < rawData.length; j++) {
-            const pt = rawData[j]
-            // date comes as dd/MM/yyyy
-            let dateStr = pt.data
-            if (dateStr && dateStr.includes('/')) {
-              const parts = dateStr.split('/')
-              if (parts.length === 3) {
-                dateStr = parts[2] + '-' + parts[1] + '-' + parts[0]
-              }
-            }
-            const val = parseFloat(String(pt.valor).replace(',', '.'))
-            if (!isNaN(val)) {
-              history.push({ date: dateStr, value: val })
-            }
-          }
-
-          if (history.length > 0) {
-            const latest = history[history.length - 1]
-            const previous = history.length > 1 ? history[history.length - 2] : latest
-            const variation = +(latest.value - previous.value).toFixed(2)
-
-            let record = null
-            try {
-              record = $app.findFirstRecordByData('economic_indicators', 'code', item.code)
-            } catch (_) {}
-
-            if (record) {
-              record.set('current_value', latest.value)
-              record.set('previous_value', previous.value)
-              record.set('variation', variation)
-              record.set('reference_date', latest.date)
-              record.set('history', history)
-              $app.save(record)
-              updatedCount++
-              success = true
-              console.log(
-                '[BORLIM Indicators] Updated indicator: ' +
-                  item.code +
-                  ' (ref: ' +
-                  latest.date +
-                  ', val: ' +
-                  latest.value +
-                  ')',
-              )
-              break
-            }
-          }
-        } else {
-          console.log(
-            '[BORLIM Indicators] Attempt ' +
-              attempt +
-              ' for ' +
-              item.code +
-              ' returned status ' +
-              res.statusCode +
-              ' or empty payload',
-          )
-        }
-      } catch (err) {
+      if (record) {
+        record.set('current_value', latest.value)
+        record.set('previous_value', previous.value)
+        record.set('variation', variation)
+        record.set('reference_date', latest.date)
+        record.set('history', history)
+        $app.save(record)
+        updatedCount++
+        success = true
         console.log(
-          '[BORLIM Indicators] Attempt ' +
-            attempt +
-            ' failed for ' +
+          '[BORLIM Indicators] Updated indicator: ' +
             item.code +
-            ': ' +
-            err.message,
+            ' (ref: ' +
+            latest.date +
+            ', val: ' +
+            latest.value +
+            ', fonte: ' +
+            resultado.source +
+            ')',
         )
+      } else {
+        console.error('[BORLIM Indicators] Registro ' + item.code + ' não encontrado na coleção.')
       }
-
-      if (attempt < maxRetries) {
-        sleep(2000)
-      }
+    } else {
+      console.error('[BORLIM Indicators] Todas as fontes falharam para ' + item.code + '.')
     }
 
     if (!success) {
