@@ -27,6 +27,11 @@ function executarSyncIndicators(e) {
     { code: 'euro_comercial', sgsCode: '21619' },
     { code: 'taxa_desemprego', sgsCode: '24369' },
     { code: 'ibc_br', sgsCode: '24363' },
+    // Novos indicadores (migração 0009) — mesmas regras de erro: uma série que
+    // falha não derruba as demais.
+    { code: 'poupanca_rendimento', sgsCode: '195' },
+    { code: 'salario_minimo', sgsCode: '1619' },
+    { code: 'inadimplencia', sgsCode: '21112' },
   ]
 
   // Calculate 12-month date range: dataInicial = today - 12 months, dataFinal = today (formatted dd/MM/yyyy)
@@ -275,11 +280,71 @@ function executarSyncIndicators(e) {
     console.log('[BORLIM Indicators Sync] Erro dólares derivados: ' + errDolares.message)
   }
 
+  // Euro (EUR-BRL), Bitcoin (BTC-BRL) e Ouro grama (XAU-BRL) via AwesomeAPI.
+  // Falhas ficam isoladas neste bloco: não derrubam os demais indicadores.
+  try {
+    const awRes = $http.send({
+      url: 'https://economia.awesomeapi.com.br/json/last/EUR-BRL,BTC-BRL,XAU-BRL',
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'PortalConsultoriaEconomica/1.0',
+      },
+      timeout: 15,
+    })
+    if (awRes.statusCode === 200 && awRes.json) {
+      const gravarCotacao = (code, item, decimais) => {
+        if (!item) return false
+        const bid = parseFloat(item.bid)
+        const ask = parseFloat(item.ask)
+        const valor = ask > 0 ? ask : bid
+        if (!(valor > 0)) return false
+        const data = item.create_date
+          ? item.create_date.slice(0, 10)
+          : new Date().toISOString().slice(0, 10)
+        const rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
+        const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
+        const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
+        if (!ultimo || ultimo.date !== data) {
+          hist.push({ date: data, value: valor })
+          if (hist.length > 30) hist.shift()
+        } else {
+          ultimo.value = valor
+        }
+        const anterior = rec.getFloat('current_value') || valor
+        rec.set('previous_value', +anterior.toFixed(decimais))
+        rec.set('current_value', +valor.toFixed(decimais))
+        rec.set('variation', +parseFloat(item.varBid || '0').toFixed(decimais))
+        rec.set('reference_date', data)
+        rec.set('history', hist)
+        $app.save(rec)
+        updatedCount++
+        console.log(
+          '[BORLIM Indicators Sync] Updated indicator: ' +
+            code +
+            ' (ref: ' +
+            data +
+            ', val: ' +
+            valor +
+            ', fonte: AwesomeAPI)',
+        )
+        return true
+      }
+      gravarCotacao('euro_a_vista', awRes.json.EURBRL, 4)
+      gravarCotacao('bitcoin_brl', awRes.json.BTCBRL, 2)
+      gravarCotacao('ouro_grama', awRes.json.XAUBRL, 2)
+    }
+  } catch (errMercado) {
+    console.log(
+      '[BORLIM Indicators Sync] Erro AwesomeAPI mercados (EUR/BTC/XAU): ' + errMercado.message,
+    )
+  }
+
   console.log(
     '[BORLIM Indicators Sync] Sync completed. Total updated: ' +
       updatedCount +
       '/' +
-      seriesMap.length +
+      (seriesMap.length + 3) +
       (failedIndicators.length > 0
         ? '. Failed: ' + failedIndicators.join(', ')
         : '. All succeeded.'),

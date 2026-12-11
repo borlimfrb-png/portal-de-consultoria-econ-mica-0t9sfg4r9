@@ -1,6 +1,6 @@
 import type { RecordModel } from 'pocketbase'
 
-export type IndicatorCategory = 'juros' | 'inflacao' | 'cambio' | 'atividade'
+export type IndicatorCategory = 'juros' | 'inflacao' | 'cambio' | 'atividade' | 'mercado'
 
 export interface HistoryPoint {
   date: string

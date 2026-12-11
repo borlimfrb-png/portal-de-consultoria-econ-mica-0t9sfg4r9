@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T13:15:54.827Z",
+  "generatedAt": "2026-12-11T14:36:30.592Z",
   "collections": [
     {
       "name": "users",
@@ -78,7 +78,7 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["juros", "inflacao", "cambio", "atividade"]
+          "selectValues": ["juros", "inflacao", "cambio", "atividade", "mercado"]
         },
         {
           "name": "current_value",

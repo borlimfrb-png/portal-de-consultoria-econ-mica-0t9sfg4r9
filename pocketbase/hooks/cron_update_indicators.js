@@ -6,8 +6,6 @@
 // o fallback r.jina.ai devolve o mesmo JSON do BCB e o formato gravado na
 // coleção economic_indicators não muda.
 cronAdd('update_economic_indicators', '0 */6 * * *', () => {
-  // TEMP-VALIDACAO: rodar uma vez so (remover apos testar a cadeia de fontes)
-  if ($os.getenv('SGS_VALIDACAO_RUN') !== '1') return
   const seriesMap = [
     {
       code: 'selic',
@@ -88,6 +86,38 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
       unit: 'pts',
       freq: 'Mensal',
       desc: 'Indicador de atividade econômica do Banco Central.',
+    },
+    // Novos indicadores (migração 0009) — mesmas regras de erro: uma série que
+    // falha não derruba as demais.
+    {
+      code: 'poupanca_rendimento',
+      sgsCode: '195',
+      name: 'Rendimento da Poupança (Mensal)',
+      short_name: 'Poupança',
+      category: 'juros',
+      unit: '% a.m.',
+      freq: 'Mensal',
+      desc: 'Rendimento mensal da caderneta de poupança, calculado pelo Banco Central.',
+    },
+    {
+      code: 'salario_minimo',
+      sgsCode: '1619',
+      name: 'Salário Mínimo Vigente',
+      short_name: 'Salário Mínimo',
+      category: 'atividade',
+      unit: 'R$',
+      freq: 'Mensal',
+      desc: 'Valor vigente do salário mínimo nacional definido em lei.',
+    },
+    {
+      code: 'inadimplencia',
+      sgsCode: '21112',
+      name: 'Inadimplência (Crédito com Recurso)',
+      short_name: 'Inadimplência',
+      category: 'atividade',
+      unit: '%',
+      freq: 'Mensal',
+      desc: 'Percentual da carteira de crédito com atraso acima de 90 dias, com recursos direcionados, segundo o Banco Central.',
     },
   ]
 
@@ -260,11 +290,69 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     )
   }
 
+  // Euro (EUR-BRL), Bitcoin (BTC-BRL) e Ouro grama (XAU-BRL) via AwesomeAPI.
+  // Falhas ficam isoladas neste bloco: não derrubam os demais indicadores.
+  try {
+    const awRes = $http.send({
+      url: 'https://economia.awesomeapi.com.br/json/last/EUR-BRL,BTC-BRL,XAU-BRL',
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'PortalConsultoriaEconomica/1.0',
+      },
+      timeout: 15,
+    })
+    if (awRes.statusCode === 200 && awRes.json) {
+      const gravarCotacao = (code, item, decimais) => {
+        if (!item) return false
+        const bid = parseFloat(item.bid)
+        const ask = parseFloat(item.ask)
+        const valor = ask > 0 ? ask : bid
+        if (!(valor > 0)) return false
+        const data = item.create_date
+          ? item.create_date.slice(0, 10)
+          : new Date().toISOString().slice(0, 10)
+        const rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
+        const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
+        const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
+        if (!ultimo || ultimo.date !== data) {
+          hist.push({ date: data, value: valor })
+          if (hist.length > 30) hist.shift()
+        } else {
+          ultimo.value = valor
+        }
+        const anterior = rec.getFloat('current_value') || valor
+        rec.set('previous_value', +anterior.toFixed(decimais))
+        rec.set('current_value', +valor.toFixed(decimais))
+        rec.set('variation', +parseFloat(item.varBid || '0').toFixed(decimais))
+        rec.set('reference_date', data)
+        rec.set('history', hist)
+        $app.save(rec)
+        updatedCount++
+        console.log(
+          '[BORLIM Indicators] Updated indicator: ' +
+            code +
+            ' (ref: ' +
+            data +
+            ', val: ' +
+            valor +
+            ', fonte: AwesomeAPI)',
+        )
+        return true
+      }
+      gravarCotacao('euro_a_vista', awRes.json.EURBRL, 4)
+      gravarCotacao('bitcoin_brl', awRes.json.BTCBRL, 2)
+      gravarCotacao('ouro_grama', awRes.json.XAUBRL, 2)
+    }
+  } catch (errMercado) {
+    console.log('[BORLIM Indicators] Erro AwesomeAPI mercados (EUR/BTC/XAU): ' + errMercado.message)
+  }
+
   console.log(
     '[BORLIM Indicators] 6-hour cron update completed. Total updated: ' +
       updatedCount +
       '/' +
-      seriesMap.length +
+      (seriesMap.length + 3) +
       (failedIndicators.length > 0
         ? '. Failed: ' + failedIndicators.join(', ')
         : '. All succeeded.'),

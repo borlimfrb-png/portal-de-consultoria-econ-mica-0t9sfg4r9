@@ -55,6 +55,20 @@ export default function TopTicker() {
           },
           { id: '6', short_name: 'Euro', current_value: 6.03, unit: 'R$', variation: -0.05 },
           { id: '7', short_name: 'Desemprego', current_value: 6.2, unit: '%', variation: -0.2 },
+          {
+            id: '8',
+            short_name: 'Bitcoin',
+            current_value: 492000,
+            unit: 'R$',
+            variation: 2500,
+          },
+          {
+            id: '9',
+            short_name: 'Ouro (g)',
+            current_value: 688.3,
+            unit: 'R$',
+            variation: 5.4,
+          },
         ] as EconomicIndicator[])
 
   const displayList = [...tickerItems, ...tickerItems]

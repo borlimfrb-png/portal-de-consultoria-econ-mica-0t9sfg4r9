@@ -145,6 +145,7 @@ export default function Indicadores() {
     { id: 'juros', label: 'Juros' },
     { id: 'inflacao', label: 'Inflação' },
     { id: 'atividade', label: 'Atividade Econômica' },
+    { id: 'mercado', label: 'Mercado (Bitcoin, Ouro, Inadimplência)' },
   ]
 
   // Extração das taxas ativas para a seção de Investimentos
@@ -358,7 +359,9 @@ export default function Indicadores() {
                     ? '#16A34A'
                     : indicator.category === 'cambio'
                       ? '#15803D'
-                      : '#1557A6'
+                      : indicator.category === 'mercado'
+                        ? '#B08D2E'
+                        : '#1557A6'
 
               return (
                 <div
@@ -371,8 +374,11 @@ export default function Indicadores() {
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#15803D]">
-                        {indicator.category.toUpperCase()} • CÓDIGO SGS:{' '}
-                        {indicator.source_code || indicator.code}
+                        {indicator.category.toUpperCase()} •{' '}
+                        {indicator.source && indicator.source.startsWith('AwesomeAPI')
+                          ? 'FONTE'
+                          : 'CÓDIGO SGS'}
+                        : {indicator.source_code || indicator.code}
                       </span>
                       <span className="text-[11px] font-mono text-slate-500">
                         Ref: {formattedDate}
