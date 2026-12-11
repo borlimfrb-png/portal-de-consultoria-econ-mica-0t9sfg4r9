@@ -37,8 +37,24 @@ export default function Indicadores() {
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [lastUpdatedTime, setLastUpdatedTime] = useState<string>('')
+  const [lastUpdatedFull, setLastUpdatedFull] = useState<string>('')
 
-  const loadIndicators = async () => {
+  const registrarAtualizacao = () => {
+    const agora = new Date()
+    const horaCurta = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    const horaCompleta = agora.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    setLastUpdatedTime(horaCurta)
+    setLastUpdatedFull(horaCompleta)
+    return horaCompleta
+  }
+
+  const loadIndicators = async (): Promise<string> => {
     setLoading(true)
     try {
       const data = await getEconomicIndicators()
@@ -53,10 +69,8 @@ export default function Indicadores() {
       setIndicators([])
     } finally {
       setLoading(false)
-      setLastUpdatedTime(
-        new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      )
     }
+    return registrarAtualizacao()
   }
 
   useEffect(() => {
@@ -68,9 +82,7 @@ export default function Indicadores() {
     getEconomicIndicators()
       .then((data) => {
         setIndicators(Array.isArray(data) ? data : [])
-        setLastUpdatedTime(
-          new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-        )
+        registrarAtualizacao()
       })
       .catch((error) => {
         console.error('Falha ao atualizar indicadores econômicos em tempo real:', error)
@@ -84,20 +96,46 @@ export default function Indicadores() {
   })
 
   const handleManualSync = async () => {
+    if (syncing || loading) return
     setSyncing(true)
-    const success = await syncIndicatorsNow()
-    setSyncing(false)
-    if (success) {
-      toast({
-        title: 'Sincronizado com o Banco Central',
-        description: 'Séries do SGS atualizadas com as últimas observações publicadas.',
-      })
-      loadIndicators()
-    } else {
-      toast({
-        title: 'Informação',
-        description: 'As séries já estão atualizadas com as informações mais recentes do BCB.',
-      })
+    try {
+      // 1. Atualização REAL: aciona a rota de sincronização no backend (requer
+      //    sessão de administrador — requireAuth + is_admin). Busca as séries
+      //    na fonte agora e grava no banco antes de responder.
+      const resultado = await syncIndicatorsNow()
+      // 2. Recarrega sempre a lista da tela a partir do banco.
+      const hora = await loadIndicators()
+      if (resultado.ok) {
+        const detalhe = `Séries do SGS/BCB atualizadas agora${
+          typeof resultado.atualizados === 'number'
+            ? ` (${resultado.atualizados}/${resultado.total ?? '—'} séries atualizadas).`
+            : '.'
+        }`
+        toast({
+          title: 'Indicadores atualizados',
+          description: `${detalhe} Atualizado às ${hora}.`,
+        })
+      } else if (resultado.semPermissao) {
+        // Sem sessão de administrador (401/403): cai no modo "recarregar do
+        // banco" e explica que a atualização automática é periódica.
+        toast({
+          title: 'Dados recarregados do banco',
+          description:
+            'A busca direta no Banco Central exige login de administrador. A atualização automática das séries é executada periodicamente pelo servidor.',
+        })
+      } else {
+        // Falha real (sem internet, erro da API): a tela mantém os dados que
+        // já estavam carregados (loadIndicators não derruba a lista anterior).
+        toast({
+          title: 'Não foi possível atualizar os indicadores',
+          description:
+            resultado.mensagem ||
+            'Verifique sua conexão e tente novamente. A atualização automática das séries é executada periodicamente pelo servidor.',
+          variant: 'destructive',
+        })
+      }
+    } finally {
+      setSyncing(false)
     }
   }
 
@@ -194,12 +232,15 @@ export default function Indicadores() {
 
             <div className="flex flex-wrap items-center gap-3">
               {lastUpdatedTime && (
-                <div className="bg-[#0B3B7A] border border-slate-700 px-3 py-2 rounded-lg text-xs font-mono text-slate-300 flex items-center gap-2">
+                <div
+                  className="bg-[#0B3B7A] border border-slate-700 px-3 py-2 rounded-lg text-xs font-mono text-slate-300 flex items-center gap-2"
+                  title={lastUpdatedFull || lastUpdatedTime}
+                >
                   <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-reduce:animate-none"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22C55E]"></span>
                   </span>
-                  <span>Última checagem: {lastUpdatedTime}</span>
+                  <span>Última atualização: {lastUpdatedTime}</span>
                 </div>
               )}
 
@@ -207,10 +248,14 @@ export default function Indicadores() {
                 type="button"
                 onClick={handleManualSync}
                 disabled={syncing}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#16A34A] to-[#15803D] hover:from-[#15803D] hover:to-[#166534] text-white text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-all shadow-md hover:shadow-lg disabled:opacity-50 border border-[#22C55E]/40"
+                aria-busy={syncing}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#16A34A] to-[#15803D] hover:from-[#15803D] hover:to-[#166534] text-white text-xs font-mono font-bold uppercase tracking-wider rounded-lg transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed border border-[#22C55E]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#22C55E] focus-visible:ring-offset-2 focus-visible:ring-offset-[#082852]"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                <span>{syncing ? 'Atualizando...' : 'Sincronizar BCB'}</span>
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${syncing ? 'motion-safe:animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{syncing ? 'Atualizando...' : 'Atualizar agora'}</span>
               </button>
 
               <a
