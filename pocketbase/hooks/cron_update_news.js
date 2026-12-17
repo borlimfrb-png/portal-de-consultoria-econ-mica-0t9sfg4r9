@@ -137,14 +137,16 @@ cronAdd('update_news_feed', '0 */4 * * *', () => {
 
           if (!rawTitle) continue
 
-          // Normalized slug for deduplication and SEO routing
+          // Slug normalizado (sem acentos, máx. 80 caracteres) — deve ser idêntico
+          // ao usado pelo frontend para montar /noticias/:slug.
           const slug = rawTitle
             .toLowerCase()
             .normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '')
             .replace(/[^a-z0-9]+/g, '-')
-            .slice(0, 80)
             .replace(/^-+|-+$/g, '')
+            .slice(0, 80)
+            .replace(/-+$/g, '')
 
           if (!slug) continue
 

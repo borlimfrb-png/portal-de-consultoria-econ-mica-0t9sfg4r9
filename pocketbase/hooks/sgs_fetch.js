@@ -326,3 +326,14 @@ function converterPontosBcb(rawData) {
   }
   return history
 }
+
+// Exportação para os hooks que carregam este módulo com require(): cron de
+// indicadores (cron_update_indicators.js) e sync manual (sync_indicators.js).
+if (typeof module !== 'undefined') {
+  module.exports = {
+    enviarHttpAwesome: enviarHttpAwesome,
+    buscarSerieSgs: buscarSerieSgs,
+    buscarHistoricoAwesome: buscarHistoricoAwesome,
+    converterPontosBcb: converterPontosBcb,
+  }
+}
