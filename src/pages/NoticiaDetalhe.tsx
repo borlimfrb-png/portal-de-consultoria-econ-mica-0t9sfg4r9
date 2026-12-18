@@ -13,10 +13,25 @@ import {
   Scale,
 } from 'lucide-react'
 import { NewsArticle, EconomicIndicator } from '@/types'
-import { getNewsArticleByIdOrSlug, getRelatedNews } from '@/services/news'
+import pb from '@/lib/pocketbase/client'
+import { getRelatedNews } from '@/services/news'
 import { getEconomicIndicators } from '@/services/indicators'
 import NewsCard from '@/components/NewsCard'
 import { toast } from '@/hooks/use-toast'
+
+/**
+ * Busca a matéria pelo campo slug (o valor da URL). Retorna null se não houver registro.
+ */
+async function fetchArticleBySlug(slug: string): Promise<NewsArticle | null> {
+  try {
+    return await pb
+      .collection('news_articles')
+      .getFirstListItem<NewsArticle>('slug = {:slug}', { slug, requestKey: null })
+  } catch (error) {
+    console.error(`Erro ao buscar notícia pelo slug ${slug}:`, error)
+    return null
+  }
+}
 
 export default function NoticiaDetalhe() {
   const { id } = useParams<{ id: string }>()
@@ -31,7 +46,7 @@ export default function NoticiaDetalhe() {
 
     const loadArticleData = async () => {
       setLoading(true)
-      const data = await getNewsArticleByIdOrSlug(id)
+      const data = await fetchArticleBySlug(id)
       setArticle(data)
 
       if (data) {
