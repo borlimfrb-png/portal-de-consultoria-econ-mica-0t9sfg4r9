@@ -473,6 +473,42 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
         updatedCount++
         console.log('[BORLIM Sync] dolar_paralelo <- PTAX + spread de 2% (' + ptaxData + ')')
       }
+
+      // À vista: quando a AwesomeAPI está em cota, o PTAX serve de referência
+      // de fechamento do dia para dólar e euro à vista.
+      const jaAtualizadoHoje = (code) => {
+        try {
+          return (
+            $app
+              .findFirstRecordByData('economic_indicators', 'code', code)
+              .getString('reference_date') === hoje
+          )
+        } catch (_) {
+          return false
+        }
+      }
+      if (
+        !jaAtualizadoHoje('dolar_a_vista') &&
+        gravarPonto('dolar_a_vista', ptaxAtual, ptaxData, 4)
+      ) {
+        updatedCount++
+        console.log('[BORLIM Sync] dolar_a_vista <- PTAX do dia (' + ptaxAtual + ')')
+      }
+
+      let euroPtax = 0
+      try {
+        euroPtax = $app
+          .findFirstRecordByData('economic_indicators', 'code', 'euro_comercial')
+          .getFloat('current_value')
+      } catch (_) {}
+      if (
+        !jaAtualizadoHoje('euro_a_vista') &&
+        euroPtax > 0 &&
+        gravarPonto('euro_a_vista', euroPtax, ptaxData, 4)
+      ) {
+        updatedCount++
+        console.log('[BORLIM Sync] euro_a_vista <- PTAX do euro (' + euroPtax + ')')
+      }
     }
   } catch (errDer) {
     console.error('[BORLIM Sync] Erro nos derivados de câmbio: ' + errDer.message)
