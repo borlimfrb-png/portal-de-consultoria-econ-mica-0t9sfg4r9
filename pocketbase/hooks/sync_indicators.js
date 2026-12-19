@@ -18,18 +18,17 @@
 //    sondado uma vez por execução e, se bloquear, as séries vão direto ao
 //    IPEA.
 //
-// 3) Autorização: o botão "Atualizar agora" do site é público — ele só relê
-//    séries oficiais públicas e regrava os mesmos registros, sem expor dado
-//    novo. Antes a rota exigia is_admin e o clique caía no modo "recarregar
-//    do banco", sem atualizar nada.
+// 3) O botão "Atualizar agora" é público: só relê séries oficiais públicas e
+//    regrava os mesmos registros. Antes a rota exigia is_admin e o clique
+//    caía no modo "recarregar do banco", sem atualizar nada.
+//
+// 4) `history` precisa de CÓPIA em array JS puro antes de ser alterado: o
+//    valor devolvido por rec.get('history') não é um array nativo e rejeitava
+//    a gravação com "history: Must be a valid json value" nos indicadores que
+//    já tinham histórico (poupança e derivados do dólar).
 
 routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
-  // O botão "Atualizar agora" é público no portal (não exige login). A rota
-  // só relê séries públicas e reescreve o mesmo registro, então não há dado
-  // sensível exposto. O token do cron não é mais necessário, mas continua
-  // aceito para chamadas internas.
-
-  // ---------------------------------------------------------------- séries
+  // ------------------------------------------------------------- séries
   // decimals = casas decimais gravadas em current_value/previous_value/variation
   const seriesMap = [
     { code: 'selic', sgsCode: '432', ipeaCode: 'BM366_TJOVER366', decimals: 2 },
@@ -51,7 +50,7 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
   const dia = pad(agora.getDate())
   const hoje = ano + '-' + mes + '-' + dia
 
-  // --------------------------------------------------- utilitários inline
+  // ----------------------------------------------------- utilitários inline
   // Aceita resposta do BCB ({data, valor}) e do IPEA ({VALDATA, VALVALOR}).
   const extrairPontos = (res) => {
     const candidatos = []
@@ -97,6 +96,25 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
     }
     history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
     return history
+  }
+
+  // Cópia em array JS puro: rec.get('history') devolve um valor ligado ao Go
+  // que não aceita ser gravado de volta depois de alterado.
+  const copiarHistorico = (rec) => {
+    let bruto = null
+    try {
+      bruto = rec.get('history')
+    } catch (_) {
+      return []
+    }
+    if (!bruto) return []
+    try {
+      const texto = JSON.stringify(bruto)
+      const copia = JSON.parse(texto)
+      return Array.isArray(copia) ? copia : []
+    } catch (_) {
+      return []
+    }
   }
 
   const buscarBcb = (sgsCode) => {
@@ -158,7 +176,56 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
     return null
   }
 
-  // --------------------------------------------------------- loop principal
+  const getJson = (url, timeoutSeg) => {
+    try {
+      const res = $http.send({
+        url: url,
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'PortalConsultoriaEconomica/1.0',
+        },
+        timeout: timeoutSeg || 20,
+      })
+      if (res && res.statusCode === 200) return res.json
+      console.error('[BORLIM Sync] ' + url + ' respondeu ' + (res ? res.statusCode : 'nada'))
+      return null
+    } catch (err) {
+      console.error('[BORLIM Sync] ' + url + ' erro: ' + err.message)
+      return null
+    }
+  }
+
+  // Grava um ponto no histórico de um indicador, reutilizando a última data
+  // quando já existe ponto do mesmo dia.
+  const gravarPonto = (code, valor, data, decimais, variacao) => {
+    let rec = null
+    try {
+      rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
+    } catch (_) {
+      return false
+    }
+    const hist = copiarHistorico(rec)
+    const dec = decimais === undefined ? 4 : decimais
+    const v = Math.round(valor * Math.pow(10, dec)) / Math.pow(10, dec)
+    const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
+    if (!ultimo || ultimo.date !== data) {
+      hist.push({ date: data, value: v })
+      if (hist.length > 90) hist.shift()
+    } else {
+      ultimo.value = v
+    }
+    const anterior = rec.getFloat('current_value') || v
+    rec.set('previous_value', Math.round(anterior * Math.pow(10, dec)) / Math.pow(10, dec))
+    rec.set('current_value', v)
+    rec.set('variation', Math.round((variacao !== undefined ? variacao : v - anterior) * 100) / 100)
+    rec.set('reference_date', data)
+    rec.set('history', hist)
+    $app.save(rec)
+    return true
+  }
+
+  // ------------------------------------------------------- loop principal
   // Sonda única do BCB: bloqueado hoje, mas continua sendo a fonte primária
   // caso o acesso seja restabelecido.
   let bcbDisponivel = false
@@ -172,6 +239,8 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
 
   let updatedCount = 0
   let selicAtual = 0
+  let ptaxAtual = 0
+  let ptaxData = hoje
   const failed = []
   const debug = []
 
@@ -243,6 +312,10 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
     )
 
     if (item.code === 'selic') selicAtual = latest.value
+    if (item.code === 'dolar_comercial') {
+      ptaxAtual = latest.value
+      ptaxData = latest.date
+    }
   }
 
   // ------------------------- poupança: derivada da Selic (regra oficial)
@@ -251,69 +324,22 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
   // da Selic mensal. TR tratada como zero (prática desde 2017).
   try {
     if (selicAtual > 0) {
-      const rendimento = selicAtual > 8.5 ? 0.5 : +((selicAtual / 12) * 0.7).toFixed(2)
-      let rec = null
-      try {
-        rec = $app.findFirstRecordByData('economic_indicators', 'code', 'poupanca_rendimento')
-      } catch (_) {}
-      if (rec) {
-        const ref = rec.getString('reference_date') || hoje
-        const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
-        const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
-        if (!ultimo || ultimo.date !== ref) {
-          hist.push({ date: ref, value: rendimento })
-          if (hist.length > 60) hist.shift()
-        } else {
-          ultimo.value = rendimento
-        }
-        rec.set('previous_value', rec.getFloat('current_value') || rendimento)
-        rec.set('current_value', rendimento)
-        rec.set('variation', 0)
-        rec.set('reference_date', ref)
-        rec.set('history', hist)
-        $app.save(rec)
+      const rendimento = selicAtual > 8.5 ? 0.5 : Math.round((selicAtual / 12) * 0.7 * 100) / 100
+      if (gravarPonto('poupanca_rendimento', rendimento, hoje, 2, 0)) {
         updatedCount++
-        console.log('[BORLIM Sync] poupanca_rendimento <- derivada da Selic (' + rendimento + '%)')
+        console.log(
+          '[BORLIM Sync] poupanca_rendimento <- derivada da Selic (' + rendimento + '% a.m.)',
+        )
       }
     }
   } catch (errPoup) {
     console.error('[BORLIM Sync] Erro no derivado da poupança: ' + errPoup.message)
   }
 
-  // ------------------------------------- cotações intradiárias (AwesomeAPI)
-  const gravarCotacao = (code, item, decimais) => {
-    if (!item) return false
-    const bid = parseFloat(item.bid)
-    const ask = parseFloat(item.ask)
-    const valor = ask > 0 ? ask : bid
-    if (!(valor > 0)) return false
-    const data = item.create_date ? item.create_date.slice(0, 10) : hoje
-    let rec = null
-    try {
-      rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
-    } catch (_) {
-      return false
-    }
-    const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
-    const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
-    if (!ultimo || ultimo.date !== data) {
-      hist.push({ date: data, value: +valor.toFixed(decimais) })
-      if (hist.length > 90) hist.shift()
-    } else {
-      ultimo.value = +valor.toFixed(decimais)
-    }
-    const anterior = rec.getFloat('current_value') || valor
-    rec.set('previous_value', +anterior.toFixed(decimais))
-    rec.set('current_value', +valor.toFixed(decimais))
-    rec.set('variation', +parseFloat(item.varBid || '0').toFixed(decimais))
-    rec.set('reference_date', data)
-    rec.set('history', hist)
-    $app.save(rec)
-    updatedCount++
-    console.log('[BORLIM Sync] ' + code + ' <- AwesomeAPI (' + valor + ')')
-    return true
-  }
-
+  // ------------------------------------------- cotações à vista (mercado)
+  // Fonte 1: AwesomeAPI (limite baixo; quando responde 429 cai nas seguintes).
+  // Fonte 2: IPEA (dólar turismo) e CoinGecko (Bitcoin e ouro).
+  let awJson = null
   try {
     const aw = $http.send({
       url: 'https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL,XAU-BRL,USD-BRLT',
@@ -325,29 +351,107 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
       timeout: 20,
     })
     if (aw && aw.statusCode === 200 && aw.json) {
-      gravarCotacao('dolar_a_vista', aw.json.USDBRL, 4)
-      gravarCotacao('euro_a_vista', aw.json.EURBRL, 4)
-      gravarCotacao('bitcoin_brl', aw.json.BTCBRL, 2)
-      gravarCotacao('ouro_grama', aw.json.XAUBRL, 2)
-      gravarCotacao('dolar_turismo', aw.json.USDBRLT, 4)
+      awJson = aw.json
+      console.log('[BORLIM Sync] AwesomeAPI respondeu — cotações em tempo real.')
     } else {
       console.error(
         '[BORLIM Sync] AwesomeAPI indisponível (status ' +
           (aw ? aw.statusCode : 'sem resposta') +
-          ')',
+          ') — usando fontes alternativas.',
       )
     }
   } catch (errAw) {
     console.error('[BORLIM Sync] AwesomeAPI erro: ' + errAw.message)
   }
 
+  const cotacaoAwesome = (code, item, dec) => {
+    if (!item) return
+    const ask = parseFloat(item.ask)
+    const bid = parseFloat(item.bid)
+    const valor = ask > 0 ? ask : bid
+    if (!(valor > 0)) return
+    const data = item.create_date ? item.create_date.slice(0, 10) : hoje
+    if (gravarPonto(code, valor, data, dec, parseFloat(item.varBid || '0'))) {
+      updatedCount++
+      console.log('[BORLIM Sync] ' + code + ' <- AwesomeAPI (' + valor + ')')
+    }
+  }
+
+  if (awJson) {
+    cotacaoAwesome('dolar_a_vista', awJson.USDBRL, 4)
+    cotacaoAwesome('euro_a_vista', awJson.EURBRL, 4)
+    cotacaoAwesome('bitcoin_brl', awJson.BTCBRL, 2)
+    cotacaoAwesome('ouro_grama', awJson.XAUBRL, 2)
+    cotacaoAwesome('dolar_turismo', awJson.USDBRLT, 4)
+  }
+
+  // Dólar turismo pelo IPEA (câmbio turismo venda, diário) quando necessário
+  try {
+    let turismoOk = false
+    try {
+      const rec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_turismo')
+      turismoOk = rec.getString('reference_date') === hoje
+    } catch (_) {}
+    if (!turismoOk) {
+      const serie = buscarIpea('GM366_ERTUR366')
+      if (serie && serie.length > 0) {
+        const p = serie[serie.length - 1]
+        if (gravarPonto('dolar_turismo', p.value, p.date, 4)) {
+          updatedCount++
+          console.log('[BORLIM Sync] dolar_turismo <- IPEA (' + p.value + ' em ' + p.date + ')')
+        }
+      }
+    }
+  } catch (errTur) {
+    console.error('[BORLIM Sync] Erro no dólar turismo: ' + errTur.message)
+  }
+
+  // Bitcoin e ouro via CoinGecko (sem chave, sem cota agressiva)
+  try {
+    let precisaBtc = true
+    let precisaOuro = true
+    try {
+      precisaBtc =
+        $app
+          .findFirstRecordByData('economic_indicators', 'code', 'bitcoin_brl')
+          .getString('reference_date') !== hoje
+    } catch (_) {}
+    try {
+      precisaOuro =
+        $app
+          .findFirstRecordByData('economic_indicators', 'code', 'ouro_grama')
+          .getString('reference_date') !== hoje
+    } catch (_) {}
+
+    if (precisaBtc || precisaOuro) {
+      const cg = getJson(
+        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,pax-gold&vs_currencies=brl',
+        25,
+      )
+      if (cg) {
+        if (precisaBtc && cg.bitcoin && cg.bitcoin.brl > 0) {
+          if (gravarPonto('bitcoin_brl', cg.bitcoin.brl, hoje, 2)) {
+            updatedCount++
+            console.log('[BORLIM Sync] bitcoin_brl <- CoinGecko (' + cg.bitcoin.brl + ')')
+          }
+        }
+        if (precisaOuro && cg['pax-gold'] && cg['pax-gold'].brl > 0) {
+          // pax-gold = onça-troy em BRL; grama = onça ÷ 31,1035
+          const grama = cg['pax-gold'].brl / 31.1035
+          if (gravarPonto('ouro_grama', grama, hoje, 2)) {
+            updatedCount++
+            console.log('[BORLIM Sync] ouro_grama <- CoinGecko (' + grama.toFixed(2) + '/g)')
+          }
+        }
+      }
+    }
+  } catch (errCg) {
+    console.error('[BORLIM Sync] Erro no CoinGecko: ' + errCg.message)
+  }
+
   // ------------------------------------- derivados de câmbio a partir do PTAX
   try {
-    const ptaxRec = $app.findFirstRecordByData('economic_indicators', 'code', 'dolar_comercial')
-    const ptax = ptaxRec.getFloat('current_value')
-    const ptaxData = ptaxRec.getString('reference_date') || hoje
-
-    if (ptax > 0) {
+    if (ptaxAtual > 0) {
       let cdi = 0
       try {
         cdi = $app
@@ -355,36 +459,20 @@ routerAdd('POST', '/backend/v1/sync/indicators', (e) => {
           .getFloat('current_value')
       } catch (_) {}
 
-      const gravarDerivado = (code, valor, rotulo) => {
-        let rec = null
-        try {
-          rec = $app.findFirstRecordByData('economic_indicators', 'code', code)
-        } catch (_) {
-          return
-        }
-        const hist = Array.isArray(rec.get('history')) ? rec.get('history') : []
-        const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
-        if (!ultimo || ultimo.date !== ptaxData) {
-          hist.push({ date: ptaxData, value: +valor.toFixed(4) })
-          if (hist.length > 90) hist.shift()
-        } else {
-          ultimo.value = +valor.toFixed(4)
-        }
-        const anterior = rec.getFloat('current_value') || valor
-        rec.set('previous_value', +anterior.toFixed(4))
-        rec.set('current_value', +valor.toFixed(4))
-        rec.set('variation', +(valor - anterior).toFixed(4))
-        rec.set('reference_date', ptaxData)
-        rec.set('history', hist)
-        $app.save(rec)
-        updatedCount++
-        console.log('[BORLIM Sync] ' + code + ' <- ' + rotulo + ' (' + ptaxData + ')')
-      }
+      const futuro = cdi > 0 ? ptaxAtual * Math.pow(1 + cdi / 100, 30 / 365) : ptaxAtual
 
-      const futuro = cdi > 0 ? ptax * Math.pow(1 + cdi / 100, 30 / 365) : ptax
-      gravarDerivado('dolar_futuro', futuro, 'PTAX projetado pelo CDI')
-      gravarDerivado('dolar_cartao', ptax * 1.04 * 1.0438, 'PTAX + spread 4% + IOF 4,38%')
-      gravarDerivado('dolar_paralelo', ptax * 1.02, 'PTAX + spread de 2%')
+      if (gravarPonto('dolar_futuro', futuro, ptaxData, 4)) {
+        updatedCount++
+        console.log('[BORLIM Sync] dolar_futuro <- PTAX projetado pelo CDI (' + ptaxData + ')')
+      }
+      if (gravarPonto('dolar_cartao', ptaxAtual * 1.04 * 1.0438, ptaxData, 4)) {
+        updatedCount++
+        console.log('[BORLIM Sync] dolar_cartao <- PTAX + spread 4% + IOF 4,38% (' + ptaxData + ')')
+      }
+      if (gravarPonto('dolar_paralelo', ptaxAtual * 1.02, ptaxData, 4)) {
+        updatedCount++
+        console.log('[BORLIM Sync] dolar_paralelo <- PTAX + spread de 2% (' + ptaxData + ')')
+      }
     }
   } catch (errDer) {
     console.error('[BORLIM Sync] Erro nos derivados de câmbio: ' + errDer.message)
