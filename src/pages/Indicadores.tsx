@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   TrendingUp,
   TrendingDown,
@@ -54,45 +54,51 @@ export default function Indicadores() {
     return horaCompleta
   }
 
-  const loadIndicators = async (): Promise<string> => {
-    setLoading(true)
+  // Cada carregamento recebe um número; só a resposta mais recente é aplicada,
+  // para que respostas atrasadas não sobrescrevam dados mais novos.
+  const requestSeq = useRef(0)
+  const realtimeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const loadIndicators = async (opcoes: { silencioso?: boolean } = {}): Promise<string> => {
+    const seq = ++requestSeq.current
+    if (!opcoes.silencioso) setLoading(true)
     try {
       const data = await getEconomicIndicators()
-      setIndicators(Array.isArray(data) ? data : [])
+      if (seq === requestSeq.current) {
+        setIndicators(Array.isArray(data) ? data : [])
+      }
     } catch (error) {
       console.error('Falha ao carregar indicadores econômicos:', error)
-      toast({
-        title: 'Não foi possível carregar os indicadores',
-        description: 'Tente novamente em instantes ou recarregue a página.',
-        variant: 'destructive',
-      })
-      setIndicators([])
+      if (seq === requestSeq.current) {
+        toast({
+          title: 'Não foi possível carregar os indicadores',
+          description: 'Tente novamente em instantes ou recarregue a página.',
+          variant: 'destructive',
+        })
+        setIndicators([])
+      }
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) setLoading(false)
     }
     return registrarAtualizacao()
   }
 
   useEffect(() => {
     loadIndicators()
+    return () => {
+      if (realtimeTimer.current) clearTimeout(realtimeTimer.current)
+    }
   }, [])
 
-  // Real-time synchronization
+  // Sincronização em tempo real. A sincronização do backend grava várias séries
+  // de uma vez e cada gravação gera um evento; agrupamos os eventos num único
+  // recarregamento silencioso para não travar a tela com recargas em cascata.
   useRealtime<EconomicIndicator>('economic_indicators', () => {
-    getEconomicIndicators()
-      .then((data) => {
-        setIndicators(Array.isArray(data) ? data : [])
-        registrarAtualizacao()
-      })
-      .catch((error) => {
-        console.error('Falha ao atualizar indicadores econômicos em tempo real:', error)
-        setIndicators([])
-        toast({
-          title: 'Não foi possível atualizar os indicadores',
-          description: 'Tente novamente em instantes ou recarregue a página.',
-          variant: 'destructive',
-        })
-      })
+    if (realtimeTimer.current) clearTimeout(realtimeTimer.current)
+    realtimeTimer.current = setTimeout(() => {
+      realtimeTimer.current = undefined
+      void loadIndicators({ silencioso: true })
+    }, 600)
   })
 
   const handleManualSync = async () => {
