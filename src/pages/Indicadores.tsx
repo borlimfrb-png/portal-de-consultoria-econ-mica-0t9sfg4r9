@@ -174,7 +174,8 @@ export default function Indicadores() {
     }
   })()
 
-  const filteredIndicators = indicators.filter((ind) => {
+  const filteredIndicators = (Array.isArray(indicators) ? indicators : []).filter((ind) => {
+    if (!ind) return false
     if (selectedCategory === 'all') return true
     return ind.category === selectedCategory
   })
@@ -346,7 +347,7 @@ export default function Indicadores() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            {filteredIndicators.map((indicator) => {
+            {filteredIndicators.map((indicator, idx) => {
               const variation = indicator.variation ?? 0
               const isPositive = variation > 0
               const isNegative = variation < 0
@@ -371,7 +372,7 @@ export default function Indicadores() {
 
               return (
                 <div
-                  key={indicator.id}
+                  key={indicator.id || indicator.code || idx}
                   id={indicator.code}
                   className="bg-white rounded-2xl p-6 sm:p-7 border border-stone-200/90 card-subtle-shadow card-hover-lift flex flex-col justify-between relative overflow-hidden group"
                 >
@@ -462,6 +463,7 @@ export default function Indicadores() {
                         </span>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs font-mono">
                           {indicator.history
+                            .filter((obs) => obs && typeof obs.value === 'number')
                             .slice(-10)
                             .reverse()
                             .map((obs, idx) => {
