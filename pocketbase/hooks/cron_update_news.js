@@ -135,6 +135,16 @@ cronAdd('update_news_feed', '0 */4 * * *', () => {
             .replace(/&#39;/g, "'")
             .trim()
 
+          // Reparo de encoding: alguns feeds (ex.: Folha) entregam bytes latin-1
+          // que chegam aqui como mojibake (ex.: "servi\ufffdos"). Reinterpretar
+          // latin-1 -> UTF-8 restaura os acentos; se não houver mojibake, não muda nada.
+          try {
+            const fixed = decodeURIComponent(escape(rawTitle))
+            if (fixed.indexOf('\ufffd') === -1 && /[áéíóúâêôãõçà]/i.test(fixed)) {
+              rawTitle = fixed
+            }
+          } catch (_) {}
+
           if (!rawTitle) continue
 
           // Slug normalizado (sem acentos, máx. 80 caracteres) — deve ser idêntico

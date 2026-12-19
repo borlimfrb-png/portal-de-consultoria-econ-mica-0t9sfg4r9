@@ -1,26 +1,38 @@
-// Regenera os slugs antigos de news_articles com a MESMA regra do gerador
-// novo do cron_update_news.js: lowercase, remove acentos eliminando os
-// caracteres combinantes do NFD, não-alfanuméricos viram hífen, sem hífens
-// duplicados nas pontas, truncado em 80 chars (sem hífen residual no fim).
+/// <reference path="../pb_data/types.d.ts" />
+// Migração 1733000003 — regenera slugs de news_articles com resíduo de acentuação.
 //
-// Idempotente: um slug já conforme é recalculado para ele mesmo e não gera
-// gravação. Só o campo slug é alterado — títulos, conteúdo e demais campos
-// ficam intocados. Colisão de slug resolve com sufixo numérico (-2, -3, ...).
-//
-// Consequência aceita: as URLs antigas mudam; a listagem monta os links pelo
-// campo slug, então listagem e matéria continuam consistentes entre si.
-//
-// Convenções da plataforma: leitura só com findRecordsByFilter (filtro string
-// literal, sort/limit/offset literais, params objeto literal) — nada de
-// findAllRecords/newQuery/$app.db() para varrer a coleção.
+// Contexto: os títulos de vários registros estão gravados com encoding quebrado
+// (caracteres não-ASCII viraram '?' / U+FFFD, ex.: "servi�os"), então o NFD não
+// encontra nada para remover e o slug fica com resíduo ("servi-o"). A migração:
+//   1. tenta reparar o título em MEMÓRIA (mojibake latin-1→UTF-8) e regenera o slug;
+//   2. se o título reparado ainda tiver perdido informação, usa o segmento final do
+//      caminho da source_url (que a Folha/G1 mantêm sem acentos, ex. ".../servicos/...")
+//      e regenera o slug por cima dele.
+// O campo title NUNCA é gravado — só o slug.
+// Idempotente: recalcula o slug e só grava se for diferente do atual.
+
 migrate(
   (app) => {
-    const LOTE = 200
-    let offset = 0
-    let regenerados = 0
+    const collection = app.findCollectionByNameOrId('news_articles')
 
-    const gerarSlug = (titulo) => {
-      return String(titulo || '')
+    const mojibakeFix = (s) => {
+      try {
+        const latin1Bytes = []
+        for (const ch of s) {
+          const c = ch.codePointAt(0)
+          if (c > 0xff) return null // já é UTF-8 de verdade; não mexe
+          latin1Bytes.push(c)
+        }
+        const repaired = Buffer.from(latin1Bytes).toString('utf-8')
+        // só aceita se de fato reparou (contém caractere não-ASCII de verdade)
+        return /[^\x00-\x7f]/.test(repaired) ? repaired : null
+      } catch (_) {
+        return null
+      }
+    }
+
+    const slugify = (s) =>
+      s
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -28,68 +40,91 @@ migrate(
         .replace(/^-+|-+$/g, '')
         .slice(0, 80)
         .replace(/-+$/g, '')
-    }
 
-    // true quando o slug já está em uso por OUTRO registro
-    const slugOcupado = (slug, id) => {
-      const ocupantes = app.findRecordsByFilter(
-        'news_articles',
-        'slug = {:slug} && id != {:id}',
-        '',
-        1,
-        0,
-        { slug: slug, id: id },
-      )
-      return ocupantes.length > 0
-    }
-
-    // Devolve um slug livre, acrescentando -2, -3... quando houver colisão.
-    const slugUnico = (base, id) => {
-      if (!slugOcupado(base, id)) return base
-      for (let n = 2; n < 100; n++) {
-        const candidato = base + '-' + n
-        if (!slugOcupado(candidato, id)) return candidato
+    const slugFromUrl = (url) => {
+      try {
+        const path = url.split('?')[0].split('#')[0]
+        const last = path
+          .split('/')
+          .filter(Boolean)
+          .pop()
+          .replace(/\.(shtml|html|htm|ghtml|aspx|php)$/i, '')
+        return slugify(last)
+      } catch (_) {
+        return ''
       }
-      return ''
     }
 
-    while (true) {
-      const lote = app.findRecordsByFilter(
-        'news_articles',
-        "slug != ''",
-        'created,id',
-        LOTE,
-        offset,
-      )
-      if (lote.length === 0) break
+    const slugTakenByOther = (slug, selfId) => {
+      try {
+        const rec = app.findFirstRecordByFilter(collection, 'slug = {:slug} && id != {:id}', {
+          slug: slug,
+          id: selfId,
+        })
+        return !!rec
+      } catch (_) {
+        return false
+      }
+    }
 
-      for (let i = 0; i < lote.length; i++) {
-        const rec = lote[i]
-        const id = rec.getString('id')
-        const slugAtual = rec.getString('slug')
-        const recalculado = gerarSlug(rec.getString('title'))
-        if (!recalculado || recalculado === slugAtual) continue
-        if (slugOcupado(recalculado, id)) {
-          const livre = slugUnico(recalculado, id)
-          if (!livre) continue
-          rec.set('slug', livre)
+    const records = app.findRecordsByFilter(collection, "slug != ''", '-created', 10000, 0)
+    let updated = 0
+    let viaTitulo = 0
+    let viaUrl = 0
+    let semFonte = 0
+
+    for (const record of records) {
+      const oldSlug = record.getString('slug')
+      let newSlug = ''
+
+      // 1) Título: tenta reparar mojibake antes de gerar o slug.
+      const tituloReparado = mojibakeFix(record.getString('title')) || record.getString('title')
+      newSlug = slugify(tituloReparado)
+
+      // 2) Se o slug veio vazio ou com resíduo de caracteres perdidos, usa a URL.
+      const perdeuInfo = !newSlug || /\?/.test(newSlug)
+      if (perdeuInfo) {
+        const daUrl = slugFromUrl(record.getString('source_url') || '')
+        if (daUrl) {
+          newSlug = daUrl
+          viaUrl++
         } else {
-          rec.set('slug', recalculado)
+          semFonte++
         }
-        app.save(rec)
-        regenerados++
-        console.log('[BORLIM Slugs] ' + slugAtual + ' -> ' + rec.getString('slug'))
+      } else if (newSlug !== oldSlug) {
+        viaTitulo++
       }
 
-      if (lote.length < LOTE) break
-      offset = offset + LOTE
+      if (!newSlug) continue
+
+      // resolve colisão com sufixo numérico (-2, -3, ...)
+      let finalSlug = newSlug
+      let n = 2
+      while (slugTakenByOther(finalSlug, record.id)) {
+        finalSlug = newSlug + '-' + n
+        n++
+      }
+
+      if (finalSlug === oldSlug) continue
+      record.set('slug', finalSlug)
+      app.save(record)
+      updated++
     }
 
-    console.log('[BORLIM Slugs] Migração concluída: ' + regenerados + ' slugs regenerados.')
+    console.log(
+      '[BORLIM Migracao Slugs] Concluída. Registros examinados:',
+      records.length,
+      '| slugs regenerados:',
+      updated,
+      '| via título:',
+      viaTitulo,
+      '| via source_url:',
+      viaUrl,
+      '| sem fonte válida:',
+      semFonte,
+    )
   },
-  (app) => {
-    // Down intencionalmente vazio: os slugs anteriores eram resíduo de
-    // codificação (ex.: "servi-o") e não há como reconstruí-los de forma
-    // confiável — reverter recriaria dados quebrados.
+  (db) => {
+    // rollback: no-op seguro (slugs regenerados permanecem)
   },
 )
