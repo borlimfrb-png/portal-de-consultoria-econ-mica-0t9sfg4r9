@@ -12,8 +12,7 @@
 // ATENÇÃO (padrão do PocketBase v0.36): toda a lógica fica INLINE dentro do
 // callback.
 routerAdd('GET', '/backend/v1/calculadora-rtc/dados', (e) => {
-  const base =
-    'https://consumo.tributos.gov.br/servico/calcular-tributos-consumo/api/calculadora'
+  const base = 'https://consumo.tributos.gov.br/servico/calcular-tributos-consumo/api/calculadora'
 
   const q = e.request.url.query()
   const recurso = String(q.get('recurso') || '')
@@ -24,13 +23,14 @@ routerAdd('GET', '/backend/v1/calculadora-rtc/dados', (e) => {
 
   // Data no formato AAAA-MM-DD; sem ela o motor responde 400.
   const dataOk = /^\d{4}-\d{2}-\d{2}$/.test(data)
-  const precisaData = [
-    'cst-cbs-ibs',
-    'classificacoes',
-    'aliquota-uniao',
-    'aliquota-uf',
-    'aliquota-municipio',
-  ].indexOf(recurso) !== -1
+  const precisaData =
+    [
+      'cst-cbs-ibs',
+      'classificacoes',
+      'aliquota-uniao',
+      'aliquota-uf',
+      'aliquota-municipio',
+    ].indexOf(recurso) !== -1
 
   if (precisaData && !dataOk) {
     return e.json(400, { erro: 'Informe a data no formato AAAA-MM-DD.' })
@@ -53,8 +53,7 @@ routerAdd('GET', '/backend/v1/calculadora-rtc/dados', (e) => {
     }
     url = base + '/dados-abertos/ncm?ncm=' + encodeURIComponent(ncm)
   } else if (recurso === 'cst-cbs-ibs') {
-    url =
-      base + '/dados-abertos/situacoes-tributarias/cbs-ibs?data=' + encodeURIComponent(data)
+    url = base + '/dados-abertos/situacoes-tributarias/cbs-ibs?data=' + encodeURIComponent(data)
   } else if (recurso === 'classificacoes') {
     url =
       base + '/dados-abertos/classificacoes-tributarias/cbs-ibs?data=' + encodeURIComponent(data)
@@ -96,9 +95,7 @@ routerAdd('GET', '/backend/v1/calculadora-rtc/dados', (e) => {
       timeout: 25,
     })
   } catch (err) {
-    $app
-      .logger()
-      .error('calculadora-rtc/dados: falha ao consultar a Receita', 'erro', String(err))
+    $app.logger().error('calculadora-rtc/dados: falha ao consultar a Receita', 'erro', String(err))
     return e.json(502, {
       erro: 'Não foi possível consultar as tabelas oficiais agora.',
     })

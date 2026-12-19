@@ -35,8 +35,12 @@ export default function Navbar() {
   const [isScrolled, setIsScrolled] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [servicesDropdownOpen, setServicesDropdownOpen] = useState(false)
+  // Submenu "Calculadora — Reforma Tributária" (agrupado sob Reforma Tributária)
+  const [reformaDropdownOpen, setReformaDropdownOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const reformaRef = useRef<HTMLDivElement>(null)
   const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reformaCloseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const location = useLocation()
 
   useEffect(() => {
@@ -51,6 +55,7 @@ export default function Navbar() {
   useEffect(() => {
     setMobileMenuOpen(false)
     setServicesDropdownOpen(false)
+    setReformaDropdownOpen(false)
   }, [location.pathname])
 
   // Accessible click outside and Escape key handling for dropdown
@@ -59,11 +64,15 @@ export default function Navbar() {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setServicesDropdownOpen(false)
       }
+      if (reformaRef.current && !reformaRef.current.contains(event.target as Node)) {
+        setReformaDropdownOpen(false)
+      }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         setServicesDropdownOpen(false)
+        setReformaDropdownOpen(false)
       }
     }
 
@@ -74,6 +83,9 @@ export default function Navbar() {
       document.removeEventListener('keydown', handleKeyDown)
       if (closeTimeoutRef.current) {
         clearTimeout(closeTimeoutRef.current)
+      }
+      if (reformaCloseTimeoutRef.current) {
+        clearTimeout(reformaCloseTimeoutRef.current)
       }
     }
   }, [])
@@ -89,6 +101,50 @@ export default function Navbar() {
   const handleMouseLeave = () => {
     closeTimeoutRef.current = setTimeout(() => {
       setServicesDropdownOpen(false)
+    }, 150)
+  }
+
+  // Submenu "Reforma Tributária": guia, tributação e a Calculadora da Reforma.
+  const reformaSubmenuItems = [
+    {
+      label: 'Guia da Reforma Tributária',
+      path: '/reforma-tributaria',
+      description: 'IVA Dual, Imposto Seletivo, split payment e impactos na margem',
+      icon: Landmark,
+    },
+    {
+      label: 'Tributação',
+      path: '/reforma-tributaria#formas-de-tributacao',
+      description: 'Formas de tributação e enquadramento na LC 214/2025',
+      icon: Scale,
+    },
+    {
+      label: 'Calculadora — Reforma Tributária',
+      path: '/calculadora-reforma-tributaria',
+      aliasPaths: ['/calculadora-rtc', '/calculadora-reforma'],
+      description: 'Cálculo de CBS, IBS e IS no motor oficial da Receita Federal',
+      icon: Calculator,
+    },
+  ]
+
+  const isReformaActive =
+    reformaSubmenuItems.some(
+      (item) =>
+        location.pathname === item.path.split('#')[0] ||
+        Boolean(item.aliasPaths && item.aliasPaths.includes(location.pathname)),
+    ) || location.pathname === '/reforma'
+
+  const handleReformaEnter = () => {
+    if (reformaCloseTimeoutRef.current) {
+      clearTimeout(reformaCloseTimeoutRef.current)
+      reformaCloseTimeoutRef.current = null
+    }
+    setReformaDropdownOpen(true)
+  }
+
+  const handleReformaLeave = () => {
+    reformaCloseTimeoutRef.current = setTimeout(() => {
+      setReformaDropdownOpen(false)
     }, 150)
   }
 
@@ -176,19 +232,6 @@ export default function Navbar() {
       icon: CalendarDays,
     },
     {
-      label: 'Reforma Tributária',
-      path: '/reforma-tributaria',
-      aliasPaths: ['/reforma'],
-      icon: Landmark,
-    },
-    {
-      label: 'Tributação',
-      path: '/reforma-tributaria#formas-de-tributacao',
-      aliasPaths: [],
-      icon: Scale,
-      hash: '#formas-de-tributacao',
-    },
-    {
       label: 'Trabalhista',
       path: '/trabalhista',
       aliasPaths: [],
@@ -240,17 +283,23 @@ export default function Navbar() {
       icon: CalendarDays,
     },
     {
+      label: 'Tributação',
+      path: '/reforma-tributaria#formas-de-tributacao',
+      aliasPaths: [],
+      icon: Scale,
+      hash: '#formas-de-tributacao',
+    },
+    {
       label: 'Reforma Tributária',
       path: '/reforma-tributaria',
       aliasPaths: ['/reforma'],
       icon: Landmark,
     },
     {
-      label: 'Tributação',
-      path: '/reforma-tributaria#formas-de-tributacao',
-      aliasPaths: [],
-      icon: Scale,
-      hash: '#formas-de-tributacao',
+      label: 'Calculadora — Reforma Tributária',
+      path: '/calculadora-reforma-tributaria',
+      aliasPaths: ['/calculadora-rtc', '/calculadora-reforma'],
+      icon: Calculator,
     },
     {
       label: 'Trabalhista',
@@ -280,6 +329,11 @@ export default function Navbar() {
   ]
 
   const balanceAnalysisUrl = 'https://analise-de-balanco-6514f.goskip.app'
+
+  // Busca por rótulo: mantém a ordem do menu estável mesmo quando um item é
+  // acrescentado ou removido da lista acima (evita índice deslocado).
+  const linkPorRotulo = (rotulo: string) =>
+    directNavLinksLine2.find((l) => l.label === rotulo) ?? directNavLinksLine2[0]
 
   // Helper para renderizar um link de navegação padrão com underline animado
   const renderNavLink = (link: {
@@ -316,6 +370,111 @@ export default function Navbar() {
       </Link>
     )
   }
+
+  // Dropdown "Reforma Tributária": agrupa guia, tributação e calculadora oficial.
+  const renderReformaDropdown = () => (
+    <div
+      ref={reformaRef}
+      className="relative shrink-0"
+      onMouseEnter={handleReformaEnter}
+      onMouseLeave={handleReformaLeave}
+    >
+      <button
+        type="button"
+        onClick={() => setReformaDropdownOpen((prev) => !prev)}
+        aria-expanded={reformaDropdownOpen}
+        aria-haspopup="true"
+        aria-label="Menu Reforma Tributária"
+        className={`group relative inline-flex items-center gap-1 px-2 xl:px-2.5 py-1.5 text-[12.5px] xl:text-[13.5px] font-semibold tracking-normal transition-colors whitespace-nowrap rounded-md hover:bg-stone-100/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A] shrink-0 ${
+          isReformaActive ? 'text-[#0B3B7A] font-bold' : 'text-slate-700 hover:text-[#0B3B7A]'
+        }`}
+      >
+        <span>Reforma Tributária</span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 transition-transform duration-200 ${
+            reformaDropdownOpen
+              ? 'rotate-180 text-[#16A34A]'
+              : 'text-slate-500 group-hover:text-[#0B3B7A]'
+          }`}
+        />
+        <span
+          className={`absolute bottom-0 left-2 right-2 h-[2px] bg-[#16A34A] transition-all duration-200 ${
+            isReformaActive
+              ? 'opacity-100 scale-x-100'
+              : reformaDropdownOpen
+                ? 'opacity-100 scale-x-100'
+                : 'opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100'
+          }`}
+        />
+      </button>
+
+      {reformaDropdownOpen && (
+        <div
+          className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-80 xl:w-[380px] rounded-xl bg-white p-2 shadow-xl ring-1 ring-stone-900/5 border border-stone-200 z-50 animate-in fade-in-0 zoom-in-95 duration-150"
+          role="menu"
+          aria-orientation="vertical"
+        >
+          <div className="px-3 py-2 border-b border-stone-100 mb-1 flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 font-mono">
+              Reforma Tributária
+            </span>
+            <span className="text-[10px] font-semibold text-[#16A34A] bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded">
+              Motor oficial
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            {reformaSubmenuItems.map((sub) => {
+              const Icon = sub.icon
+              const isCurrent =
+                location.pathname === sub.path.split('#')[0] ||
+                Boolean(sub.aliasPaths && sub.aliasPaths.includes(location.pathname))
+              return (
+                <Link
+                  key={sub.path}
+                  to={sub.path}
+                  role="menuitem"
+                  onClick={() => setReformaDropdownOpen(false)}
+                  className={`group flex items-start gap-3 p-2.5 rounded-lg transition-all duration-150 text-left ${
+                    isCurrent
+                      ? 'bg-emerald-50/80 border border-emerald-200/80 text-[#0B3B7A]'
+                      : 'hover:bg-[#F0F4F8]/70 text-slate-700 hover:text-[#0B3B7A]'
+                  }`}
+                >
+                  <div
+                    className={`p-2 rounded-lg shrink-0 transition-colors ${
+                      isCurrent
+                        ? 'bg-[#16A34A] text-white shadow-xs'
+                        : 'bg-stone-100 text-[#0B3B7A] group-hover:bg-[#0B3B7A] group-hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-xs xl:text-[13px] font-bold ${
+                          isCurrent ? 'text-[#0B3B7A]' : 'text-slate-800 group-hover:text-[#0B3B7A]'
+                        }`}
+                      >
+                        {sub.label}
+                      </span>
+                      {isCurrent && (
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
+                      )}
+                    </div>
+                    <p className="text-[11px] xl:text-xs text-slate-500 leading-snug line-clamp-1 mt-0.5">
+                      {sub.description}
+                    </p>
+                  </div>
+                </Link>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 
   // Componente de Dropdown de Serviços
   const renderServicesDropdown = () => (
@@ -546,20 +705,17 @@ export default function Navbar() {
             {/* 8. Agenda Tributária */}
             {renderNavLink(directNavLinksLine2[6])}
 
-            {/* 9. Reforma Tributária */}
-            {renderNavLink(directNavLinksLine2[7])}
+            {/* 9. Reforma Tributária (agrupa guia, tributação e calculadora oficial) */}
+            {renderReformaDropdown()}
 
-            {/* 10. Tributação */}
-            {renderNavLink(directNavLinksLine2[8])}
+            {/* 10. Bolsa de Valores */}
+            {renderNavLink(linkPorRotulo('Bolsa de Valores'))}
 
-            {/* 11. Bolsa de Valores */}
-            {renderNavLink(directNavLinksLine2[9])}
+            {/* 11. E-commerce */}
+            {renderNavLink(linkPorRotulo('E-commerce'))}
 
-            {/* 12. E-commerce */}
-            {renderNavLink(directNavLinksLine2[10])}
-
-            {/* 13. Sobre */}
-            {renderNavLink(directNavLinksLine2[11])}
+            {/* 12. Sobre */}
+            {renderNavLink(linkPorRotulo('Sobre'))}
           </div>
         </nav>
       </div>

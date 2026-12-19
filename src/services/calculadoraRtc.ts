@@ -168,8 +168,7 @@ export const getVersaoMotor = () => consultarDados<VersaoMotorRtc>('versao')
 export const getUfs = () => consultarDados<UfRtc[]>('ufs')
 export const getMunicipios = (siglaUf: string) =>
   consultarDados<MunicipioRtc[]>('municipios', { siglaUf })
-export const getCstCbsIbs = (data: string) =>
-  consultarDados<CstGrupo[]>('cst-cbs-ibs', { data })
+export const getCstCbsIbs = (data: string) => consultarDados<CstGrupo[]>('cst-cbs-ibs', { data })
 export const getClassificacoes = (data: string) =>
   consultarDados<ClassificacaoTributaria[]>('classificacoes', { data })
 

@@ -59,7 +59,8 @@ import { BotoesExportacao, memoriaParaSecao } from '@/components/calculadora/exp
 
 const inputCls =
   'w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-[#082852] focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]'
-const labelCls = 'block text-[11px] font-mono font-bold uppercase tracking-wider text-slate-600 mb-1'
+const labelCls =
+  'block text-[11px] font-mono font-bold uppercase tracking-wider text-slate-600 mb-1'
 
 type ItemForm = {
   id: string
@@ -246,7 +247,10 @@ export default function CalculadoraReformaTributaria() {
     setItens((prev) => {
       const idx = prev.findIndex((it) => it.id === id)
       if (idx < 0) return prev
-      const copia = { ...prev[idx], id: `it-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }
+      const copia = {
+        ...prev[idx],
+        id: `it-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      }
       const novo = [...prev]
       novo.splice(idx + 1, 0, copia)
       return novo
@@ -490,9 +494,9 @@ export default function CalculadoraReformaTributaria() {
               Consumo da Receita Federal — com memória de cálculo e fundamentação legal.
             </p>
             <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed max-w-3xl">
-              Esta calculadora não usa fórmula própria: ela envia a operação para o motor oficial
-              da Receita (LC 214/2025) e mostra o que o motor devolveu, item por item. Quando um
-              código está incompatível, o próprio motor aponta o erro e onde ele está.
+              Esta calculadora não usa fórmula própria: ela envia a operação para o motor oficial da
+              Receita (LC 214/2025) e mostra o que o motor devolveu, item por item. Quando um código
+              está incompatível, o próprio motor aponta o erro e onde ele está.
             </p>
           </div>
         </div>
@@ -577,11 +581,13 @@ export default function CalculadoraReformaTributaria() {
                   onChange={(e) => setUf(e.target.value)}
                   className={`${inputCls} pl-9`}
                 >
-                  {(ufs.length ? ufs : [{ sigla: 'SP', codigo: 35, nome: 'São Paulo' }]).map((u) => (
-                    <option key={u.sigla} value={u.sigla}>
-                      {u.sigla} — {u.nome}
-                    </option>
-                  ))}
+                  {(ufs.length ? ufs : [{ sigla: 'SP', codigo: 35, nome: 'São Paulo' }]).map(
+                    (u) => (
+                      <option key={u.sigla} value={u.sigla}>
+                        {u.sigla} — {u.nome}
+                      </option>
+                    ),
+                  )}
                 </select>
               </div>
               <p className="text-[10px] text-slate-500 font-mono mt-1">
@@ -864,9 +870,7 @@ export default function CalculadoraReformaTributaria() {
                           type="text"
                           inputMode="decimal"
                           value={item.pctIbsEstadual}
-                          onChange={(e) =>
-                            atualizarItem(item.id, 'pctIbsEstadual', e.target.value)
-                          }
+                          onChange={(e) => atualizarItem(item.id, 'pctIbsEstadual', e.target.value)}
                           className={inputCls}
                         />
                       </div>

@@ -20,8 +20,7 @@
 // callback. Funções declaradas no topo do arquivo não existem no contexto em
 // que o routerAdd roda.
 routerAdd('POST', '/backend/v1/calculadora-rtc/calcular', (e) => {
-  const base =
-    'https://consumo.tributos.gov.br/servico/calcular-tributos-consumo/api/calculadora'
+  const base = 'https://consumo.tributos.gov.br/servico/calcular-tributos-consumo/api/calculadora'
 
   let corpo = null
   try {
@@ -42,9 +41,7 @@ routerAdd('POST', '/backend/v1/calculadora-rtc/calcular', (e) => {
   // inteira; regime-geral interrompe no primeiro erro.
   const modo = corpo.modo === 'regime-geral' ? 'regime-geral' : 'observabilidade'
   const url =
-    modo === 'regime-geral'
-      ? base + '/regime-geral'
-      : base + '/observabilidade/regime-geral'
+    modo === 'regime-geral' ? base + '/regime-geral' : base + '/observabilidade/regime-geral'
 
   let res = null
   try {
@@ -60,12 +57,11 @@ routerAdd('POST', '/backend/v1/calculadora-rtc/calcular', (e) => {
       timeout: 40,
     })
   } catch (err) {
-    $app
-      .logger()
-      .error('calculadora-rtc: falha ao chamar o motor da Receita', 'erro', String(err))
+    $app.logger().error('calculadora-rtc: falha ao chamar o motor da Receita', 'erro', String(err))
     return e.json(502, {
       erro: 'O motor de cálculo da Receita não respondeu.',
-      detalhe: 'Tente novamente em instantes. Se persistir, a instância oficial pode estar em manutenção.',
+      detalhe:
+        'Tente novamente em instantes. Se persistir, a instância oficial pode estar em manutenção.',
     })
   }
 

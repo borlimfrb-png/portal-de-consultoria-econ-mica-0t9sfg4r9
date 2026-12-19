@@ -19,6 +19,7 @@ import GestaoFinanceira from './pages/GestaoFinanceira'
 import MatematicaFinanceira from './pages/MatematicaFinanceira'
 import AgendaTributaria from './pages/AgendaTributaria'
 import ReformaTributaria from './pages/ReformaTributaria'
+import CalculadoraReformaTributaria from './pages/CalculadoraReformaTributaria'
 import BolsaDeValores from './pages/BolsaDeValores'
 import Ecommerce from './pages/Ecommerce'
 import Trabalhista from './pages/Trabalhista'
@@ -56,6 +57,12 @@ const App = () => (
           <Route path="/agenda-tributaria" element={<AgendaTributaria />} />
           <Route path="/reforma-tributaria" element={<ReformaTributaria />} />
           <Route path="/reforma" element={<ReformaTributaria />} />
+          <Route
+            path="/calculadora-reforma-tributaria"
+            element={<CalculadoraReformaTributaria />}
+          />
+          <Route path="/calculadora-rtc" element={<CalculadoraReformaTributaria />} />
+          <Route path="/calculadora-reforma" element={<CalculadoraReformaTributaria />} />
           <Route path="/trabalhista" element={<Trabalhista />} />
           <Route path="/esocial" element={<ESocial />} />
           <Route path="/sobre" element={<Sobre />} />
