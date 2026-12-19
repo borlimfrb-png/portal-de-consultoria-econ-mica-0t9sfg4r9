@@ -21,6 +21,7 @@ import {
   CalendarDays,
   Building2,
   Layers,
+  BookOpen,
   Percent,
   Receipt,
   HelpCircle,
@@ -35,6 +36,7 @@ import FormasDeTributacaoSection from '@/components/FormasDeTributacaoSection'
 import CalculoCbsIbsSection from '@/components/CalculoCbsIbsSection'
 import CalculadoraCbsIbsSection from '@/components/calculadora/CalculadoraCbsIbs'
 import SimplesHibridoSection from '@/components/SimplesHibridoSection'
+import RadArtigo36Section from '@/components/reforma/RadArtigo36Section'
 
 export default function ReformaTributaria() {
   const [activeTransitionTab, setActiveTransitionTab] = useState<number>(0)
@@ -445,6 +447,15 @@ export default function ReformaTributaria() {
               </a>
 
               <a
+                href="#rad-artigo-36"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-white/10 hover:bg-white/15 text-emerald-200 border border-white/20 text-xs sm:text-sm font-mono font-semibold transition-all"
+              >
+                <BookOpen className="w-4 h-4 text-[#22C55E]" />
+                <span>Guia RAD — art. 36</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </a>
+
+              <a
                 href="#simples-hibrido"
                 className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-white/10 hover:bg-white/15 text-emerald-200 border border-white/20 text-xs sm:text-sm font-mono font-semibold transition-all"
               >
@@ -751,6 +762,9 @@ export default function ReformaTributaria() {
 
       {/* 4.95. NOVA SEÇÃO: SIMPLES NACIONAL — HÍBRIDO (explicação, exemplo e calculadora) */}
       <SimplesHibridoSection />
+
+      {/* 4.97. NOVA SEÇÃO: RAD — RECOLHIMENTO PELO ADQUIRENTE (ART. 36 LC 214/2025) */}
+      <RadArtigo36Section />
 
       {/* 5. ANÁLISE COMPARATIVA: PONTOS FORTES vs PONTOS FRACOS (DESAFIOS) */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
