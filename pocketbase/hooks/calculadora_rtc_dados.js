@@ -10,18 +10,47 @@ routerAdd('GET', '/backend/v1/calculadora-rtc/dados', (e) => {
   const q = e.request.url.query()
   const recurso = String(q.get('recurso') || '')
   const data = String(q.get('data') || '')
+  const codigoUf = String(q.get('codigoUf') || '')
+  const codigoMunicipio = String(q.get('codigoMunicipio') || '')
+  const siglaUf = String(q.get('siglaUf') || '')
+  const ncm = String(q.get('ncm') || '')
 
   let url = ''
   if (recurso === 'versao') {
     url = base + '/dados-abertos/versao'
   } else if (recurso === 'ufs') {
     url = base + '/dados-abertos/ufs'
+  } else if (recurso === 'municipios') {
+    if (siglaUf.length !== 2) {
+      return e.json(400, { erro: 'Informe a sigla da UF.' })
+    }
+    url = base + '/dados-abertos/ufs/municipios?siglaUf=' + siglaUf
   } else if (recurso === 'cst-cbs-ibs') {
     url = base + '/dados-abertos/situacoes-tributarias/cbs-ibs?data=' + data
   } else if (recurso === 'classificacoes') {
     url = base + '/dados-abertos/classificacoes-tributarias/cbs-ibs?data=' + data
   } else if (recurso === 'aliquota-uniao') {
     url = base + '/dados-abertos/aliquota-uniao?data=' + data
+  } else if (recurso === 'aliquota-uf') {
+    if (codigoUf.length !== 2) {
+      return e.json(400, { erro: 'Informe o codigo IBGE da UF.' })
+    }
+    url = base + '/dados-abertos/aliquota-uf?codigoUf=' + codigoUf + '&data=' + data
+  } else if (recurso === 'aliquota-municipio') {
+    if (codigoMunicipio.length !== 7) {
+      return e.json(400, { erro: 'Informe o codigo IBGE do municipio.' })
+    }
+    url =
+      base +
+      '/dados-abertos/aliquota-municipio?codigoMunicipio=' +
+      codigoMunicipio +
+      '&data=' +
+      data
+  } else if (recurso === 'ncm') {
+    if (ncm.length !== 8) {
+      return e.json(400, { erro: 'Informe o NCM com 8 digitos.' })
+    }
+    url = base + '/dados-abertos/ncm?ncm=' + ncm
   } else {
     return e.json(400, { erro: 'Recurso nao suportado: ' + recurso })
   }
