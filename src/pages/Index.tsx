@@ -31,6 +31,7 @@ import {
   Legend,
 } from 'recharts'
 import { EconomicIndicator, NewsArticle, LibraryDocument } from '@/types'
+import InstagramSection from '@/components/InstagramSection'
 import { getEconomicIndicators, syncIndicatorsNow } from '@/services/indicators'
 import { getRecentNews, getNewsByCategory, subscribeNewsletter } from '@/services/news'
 import {
@@ -1207,6 +1208,8 @@ export default function Index() {
           </div>
         </div>
       </section>
+
+      <InstagramSection />
     </div>
   )
 }
