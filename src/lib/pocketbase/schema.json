@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T13:23:58.388Z",
+  "generatedAt": "2026-12-19T12:07:03.643Z",
   "collections": [
     {
       "name": "users",
@@ -29,14 +29,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "is_admin",
@@ -84,7 +89,13 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["juros", "inflacao", "cambio", "atividade", "mercado"]
+          "selectValues": [
+            "juros",
+            "inflacao",
+            "cambio",
+            "atividade",
+            "mercado"
+          ]
         },
         {
           "name": "current_value",
@@ -163,14 +174,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -213,7 +229,12 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["reforma_tributaria", "economia", "mercados", "politica_fiscal"]
+          "selectValues": [
+            "reforma_tributaria",
+            "economia",
+            "mercados",
+            "politica_fiscal"
+          ]
         },
         {
           "name": "source",
@@ -262,14 +283,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -306,17 +332,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_sub_email ON newsletter_subscribers (email)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_sub_email ON newsletter_subscribers (email)"
+      ]
     },
     {
       "name": "library_documents",
@@ -346,7 +379,10 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["livro", "artigo"]
+          "selectValues": [
+            "livro",
+            "artigo"
+          ]
         },
         {
           "name": "file",
@@ -383,14 +419,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "category",

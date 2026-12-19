@@ -99,9 +99,9 @@ export default function Indicadores() {
     if (syncing || loading) return
     setSyncing(true)
     try {
-      // 1. Atualização REAL: aciona a rota de sincronização no backend (requer
-      //    sessão de administrador — requireAuth + is_admin). Busca as séries
-      //    na fonte agora e grava no banco antes de responder.
+      // 1. Atualização REAL: aciona a rota de sincronização no backend.
+      //    A rota é pública (séries oficiais públicas), busca os dados nas
+      //    fontes agora e grava no banco antes de responder.
       const resultado = await syncIndicatorsNow()
       // 2. Recarrega sempre a lista da tela a partir do banco.
       const hora = await loadIndicators()
@@ -116,12 +116,12 @@ export default function Indicadores() {
           description: `${detalhe} Atualizado às ${hora}.`,
         })
       } else if (resultado.semPermissao) {
-        // Sem sessão de administrador (401/403): cai no modo "recarregar do
-        // banco" e explica que a atualização automática é periódica.
+        // Rede de segurança: hoje a rota é pública, mas se um dia voltar a
+        // exigir sessão administrativa, o usuário recebe a explicação correta.
         toast({
           title: 'Dados recarregados do banco',
           description:
-            'A busca direta no Banco Central exige login de administrador. A atualização automática das séries é executada periodicamente pelo servidor.',
+            'A atualização direta das séries exige sessão de administrador. Os dados exibidos são os últimos gravados no servidor.',
         })
       } else {
         // Falha real (sem internet, erro da API): a tela mantém os dados que

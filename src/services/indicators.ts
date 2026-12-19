@@ -53,9 +53,12 @@ export type SyncIndicatorsResult = {
 
 /**
  * Aciona a sincronização manual no backend (POST /backend/v1/sync/indicators).
- * A rota é protegida por $apis.requireAuth() + papel is_admin: quando não há
- * sessão de administrador no cliente, a rota responde 401/403 e o resultado
- * vem com semPermissao=true (o chamador decide como tratar).
+ * A rota é pública porque só relê séries oficiais públicas (IPEA/BCB,
+ * AwesomeAPI) e regrava os mesmos registros. Sempre que a rota for chamada
+ * pelo botão "Atualizar agora", os dados são buscados na fonte e o banco é
+ * atualizado antes da resposta — nada de "recarregar do banco".
+ * semPermissao existe só como rede de segurança, caso a rota volte a exigir
+ * sessão de administrador.
  */
 export async function syncIndicatorsNow(): Promise<SyncIndicatorsResult> {
   try {
