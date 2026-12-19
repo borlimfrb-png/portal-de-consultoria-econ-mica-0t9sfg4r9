@@ -388,7 +388,9 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
       }
       if (gravarPonto('dolar_cartao', dolarComercialAtual * 1.04 * 1.0438, dolarData, 4)) {
         updatedCount++
-        console.log('[BORLIM Cron] dolar_cartao <- PTAX + spread 4% + IOF 4,38% (' + dolarData + ')')
+        console.log(
+          '[BORLIM Cron] dolar_cartao <- PTAX + spread 4% + IOF 4,38% (' + dolarData + ')',
+        )
       }
       if (gravarPonto('dolar_paralelo', dolarComercialAtual * 1.02, dolarData, 4)) {
         updatedCount++
