@@ -26,7 +26,7 @@ async function fetchArticleBySlug(slug: string): Promise<NewsArticle | null> {
   try {
     return await pb
       .collection('news_articles')
-      .getFirstListItem<NewsArticle>('slug = {:slug}', { slug, requestKey: null })
+      .getFirstListItem<NewsArticle>('slug = {:slug}', { slug })
   } catch (error) {
     console.error(`Erro ao buscar notícia pelo slug ${slug}:`, error)
     return null
