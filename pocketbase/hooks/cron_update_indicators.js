@@ -192,16 +192,17 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     } catch (_) {
       return false
     }
-    const hist = copiarHistorico(rec)
+    let hist = copiarHistorico(rec)
     const dec = decimais === undefined ? 4 : decimais
     const v = Math.round(valor * Math.pow(10, dec)) / Math.pow(10, dec)
     const ultimo = hist.length > 0 ? hist[hist.length - 1] : null
     if (!ultimo || ultimo.date !== data) {
       hist.push({ date: data, value: v })
-      if (hist.length > 90) hist.shift()
     } else {
       ultimo.value = v
     }
+    // Limite de 90 pontos, com ou sem data nova: evita estourar o 1 MB do JSON.
+    if (hist.length > 90) hist = hist.slice(hist.length - 90)
     const anterior = rec.getFloat('current_value') || v
     rec.set('previous_value', Math.round(anterior * Math.pow(10, dec)) / Math.pow(10, dec))
     rec.set('current_value', v)
@@ -260,7 +261,8 @@ cronAdd('update_economic_indicators', '0 */6 * * *', () => {
     record.set('previous_value', Math.round(previous.value * fator) / fator)
     record.set('variation', Math.round((latest.value - previous.value) * fator) / fator)
     record.set('reference_date', latest.date)
-    record.set('history', usada)
+    // Mesmo teto de 90 pontos usado em gravarPonto (limite de 1 MB do JSON).
+    record.set('history', usada.length > 90 ? usada.slice(usada.length - 90) : usada)
     $app.save(record)
     updatedCount++
     console.log(
