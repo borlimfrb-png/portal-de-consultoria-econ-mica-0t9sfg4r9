@@ -24,11 +24,10 @@ import { toast } from '@/hooks/use-toast'
  */
 async function fetchArticleBySlug(slug: string): Promise<NewsArticle | null> {
   try {
-    // pb.filter escapa o valor do slug (aspas, acentos, hífens); os parâmetros
-    // precisam entrar na condição do filtro, não na query string da requisição.
-    return await pb
-      .collection('news_articles')
-      .getFirstListItem<NewsArticle>(pb.filter('slug = {:slug}', { slug }))
+    // Filtro montado manualmente: o valor do slug é escapado (barras invertidas e
+    // aspas) e embutido entre aspas duplas, sem placeholder nem parâmetros extras.
+    const esc = slug.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    return await pb.collection('news_articles').getFirstListItem<NewsArticle>(`slug = "${esc}"`)
   } catch (error) {
     console.error(`Erro ao buscar notícia pelo slug ${slug}:`, error)
     return null
