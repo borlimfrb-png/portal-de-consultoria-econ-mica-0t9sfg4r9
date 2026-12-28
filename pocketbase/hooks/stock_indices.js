@@ -98,6 +98,28 @@ routerAdd('GET', '/backend/v1/stock-indices', (e) => {
     '^HSI': { value: 24604.29, change: -109.49, pctChange: -0.44 },
   }
 
+  // Cache em memória compartilhado entre requisições, válido por 30 minutos.
+  // Guardado em $app.store() (processo único) como texto JSON, para valer entre as VMs do JSVM.
+  const CACHE_KEY = 'stock_indices_cache_v1'
+  const CACHE_TTL_MS = 30 * 60 * 1000
+  let cachedBody = null
+  try {
+    const rawCache = $app.store().get(CACHE_KEY)
+    if (rawCache) {
+      const parsedCache = JSON.parse(rawCache)
+      if (parsedCache && Date.now() - parsedCache.savedAt < CACHE_TTL_MS) {
+        cachedBody = parsedCache.body
+      }
+    }
+  } catch (_) {
+    cachedBody = null
+  }
+
+  if (cachedBody) {
+    e.response.header().set('Cache-Control', 'public, max-age=1800')
+    return e.json(200, cachedBody)
+  }
+
   // Tenta consultar cada índice primariamente via Yahoo Finance Chart v8 (gratuita, sem chave, dados ao vivo com histórico)
   // e de forma complementar via AwesomeAPI se aplicável.
   const results = []
@@ -125,7 +147,7 @@ routerAdd('GET', '/backend/v1/stock-indices', (e) => {
           Accept: 'application/json',
           'User-Agent': 'Mozilla/5.0 (compatible; BorlimPortal/1.0)',
         },
-        timeout: 10,
+        timeout: 5,
       })
 
       if (res.statusCode === 200 && res.json && res.json.chart && res.json.chart.result) {
@@ -226,10 +248,16 @@ routerAdd('GET', '/backend/v1/stock-indices', (e) => {
   // Define cabeçalhos de cache HTTP por 30 minutos (1800 segundos) para economizar banda e responder instantaneamente
   e.response.header().set('Cache-Control', 'public, max-age=1800')
 
-  return e.json(200, {
+  const responseBody = {
     success: true,
     count: results.length,
     updatedAt: new Date().toISOString(),
     indices: results,
-  })
+  }
+
+  try {
+    $app.store().set(CACHE_KEY, JSON.stringify({ savedAt: Date.now(), body: responseBody }))
+  } catch (_) {}
+
+  return e.json(200, responseBody)
 })
